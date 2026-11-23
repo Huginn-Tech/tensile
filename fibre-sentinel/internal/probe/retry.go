@@ -625,20 +625,30 @@ func (j *retryJob) stamp(m Measurement) Measurement {
 // gap) before its identity was verified, so before any blob could be asked
 // for (DownloadShard rides the verified session): no such host, no host, a
 // connect refused, timed out or unroutable, a handshake that failed or did
-// not finish in time, a certificate not endorsed or out of its window.
+// not finish in time, a certificate not endorsed or out of its window. A row
+// whose plaintext connection answered (a blob settled from app version 12)
+// is never shareable: a blob was asked for on that connection, so its answer
+// is about that blob. One whose plaintext connection did not answer is, and
+// only to attempts read under the same rule (sharers).
 func shareable(m Measurement) bool {
-	return !m.Identity.OK && !m.fullServed() && !m.fullGap()
+	return !m.Identity.OK && !m.plaintextAnswered() && !m.fullServed() && !m.fullGap()
 }
 
 // sharers takes from j's validator's lane every attempt that m, the answer
 // of j's request, also answers: due when the request started and still
 // able to start then, its validator resolved, at the same host (and, for a
-// certificate, under the same consensus key).
+// certificate, under the same consensus key), and read under the same rule
+// as j's blob: an attempt on a blob settled at or above PlaintextAppVersion
+// would have opened a plaintext connection where one settled below it does
+// not, so neither's answer is the other's.
 func (p *Prober) sharers(ctx context.Context, j *retryJob, m Measurement) []*retryJob {
 	v := j.target.AddressHex
 	var take []*retryJob
 	for _, o := range p.retries.lane(v) {
 		if !o.resolved || o.due.After(m.StartedAt) || !m.StartedAt.Before(o.cutoff) {
+			continue
+		}
+		if (o.pub.SettlementAppVersion >= PlaintextAppVersion) != (j.pub.SettlementAppVersion >= PlaintextAppVersion) {
 			continue
 		}
 		o.target = p.currentHost(ctx, o.pub, o.target)
@@ -663,6 +673,13 @@ func (p *Prober) sharedRow(o *retryJob, m Measurement) Measurement {
 	s := newMeasurement(in, m.StartedAt)
 	s.FinishedAt, s.TotalDurationMS = m.FinishedAt, m.TotalDurationMS
 	s.DNS, s.TCP, s.TLS, s.Identity = m.DNS, m.TCP, m.TLS, m.Identity
+	if m.Plaintext != nil {
+		// The plaintext connection that did not answer is the endpoint's
+		// too (an answered one is never shared: shareable), and the reason
+		// of this row is chosen from it.
+		pt := *m.Plaintext
+		s.Plaintext = &pt
+	}
 	if d := m.Download; d.Attempted {
 		// The call that never got its session: no rows, and o's own count.
 		s.Download = DownloadResult{Attempted: true, DurationMS: d.DurationMS, RowsExpected: o.target.RowCount,

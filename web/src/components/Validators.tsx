@@ -8,7 +8,9 @@ import Avatar from "./Avatar";
 import Copy from "./Copy";
 import Info from "./Info";
 import Pick from "./Pick";
+import Warn from "./Warn";
 import { endpointState } from "./Readiness";
+import { lapsedNote, lapsedPlain, otherPlain, plainSilent } from "@/lib/endpoint";
 import { HostFlag, HostingCell } from "./Hosting";
 import { SELF_VALIDATOR } from "@/lib/site";
 import { isOperatorAccount, validatorHref } from "@/lib/addr";
@@ -61,8 +63,14 @@ function certificate(reason: string | undefined): string {
   }
 }
 
-/** the endpoint right now: the chain's own words first, then the newest handshake */
-export function endpoint(v: Validator): { dot: string; word: string; title: string; warn?: boolean } {
+/**
+ * the endpoint right now: the chain's own words first, then the newest handshake. From app version 12 the default
+ * client connects in plaintext, and a check whose handshake or certificate failed says whether the endpoint answered
+ * that way (v.plaintext; lib/endpoint.ts): the titles then say what was seen, and an endpoint whose certificate has
+ * only lapsed is Reachable with a `note`, the words behind an amber dot after the word. Without the field every word
+ * and title is the one it was.
+ */
+export function endpoint(v: Validator): { dot: string; word: string; title: string; warn?: boolean; note?: string } {
   if (v.jailed) return { dot: "none", word: "Jailed", title: "Jailed: out of the bonded set, so not checked. Shards it endorsed are still owed." };
   if (!bonded(v)) {
     const w = v.bond_status!.replace("BOND_STATUS_", "").toLowerCase();
@@ -71,10 +79,19 @@ export function endpoint(v: Validator): { dot: string; word: string; title: stri
   if (!v.host) return { dot: "none", word: "No endpoint", title: v.last_host ? `No open Fibre endpoint; last registered ${v.last_host}.` : "No Fibre provider registered." };
   if (v.reachable === null) return { dot: "none", word: "Not checked yet", title: `${v.host}: no handshake attempted yet.` };
   const checked = v.last_seen_at ? ` · checked ${ago(v.last_seen_at)}` : "";
-  if (v.reachable === false) return { dot: "hold", word: "Unreachable", title: `${v.host}: no TLS handshake in the last two checks${v.last_reachable_at ? `; last reachable ${ago(v.last_reachable_at)}` : ""}${checked}`, warn: true };
-  if (v.identity_status === "no_tls") return { dot: "hold", word: "No TLS", title: `${v.host}: answered TCP, but no TLS handshake completed${checked}`, warn: true };
+  if (v.reachable === false) return { dot: "hold", word: "Unreachable", title: `${v.host}: ${plainSilent(v) ? "no TLS handshake and no plaintext answer" : "no TLS handshake"} in the last two checks${v.last_reachable_at ? `; last reachable ${ago(v.last_reachable_at)}` : ""}${checked}`, warn: true };
+  // the certificate has only lapsed and the endpoint answers in plaintext: reachable, no tint, the rest behind the amber dot
+  if (lapsedPlain(v)) return { dot: "ok", word: "Reachable", title: `${v.host}: answers in plaintext${checked}`, note: lapsedNote(v.identity_reason) };
+  if (v.identity_status === "no_tls") {
+    return { dot: "hold", word: "No TLS", title: `${v.host}: ${v.plaintext === true ? "answers in plaintext, but no TLS handshake completed" : "answered TCP, but no TLS handshake completed"}${checked}`, warn: true };
+  }
   if (v.identity_status === "expired" || v.identity_status === "mismatch") {
-    return { dot: "hold", word: certificate(v.identity_reason), title: `${v.host}: answered TLS with a certificate a client rejects${checked}`, warn: true };
+    // amber as before, whichever way plaintext went: the title says what was seen (a lapsed one that answers in
+    // plaintext went the other way, above)
+    const saw = otherPlain(v) ? (v.identity_reason === "no_certificate" ? "answers in plaintext, but sent no TLS certificate" : "answers in plaintext, but its TLS certificate is not this validator's")
+      : plainSilent(v) ? "answered TLS with a certificate a client rejects, and did not answer in plaintext"
+      : "answered TLS with a certificate a client rejects";
+    return { dot: "hold", word: certificate(v.identity_reason), title: `${v.host}: ${saw}${checked}`, warn: true };
   }
   if (v.identity_status && v.identity_status !== "verified") return { dot: "hold", word: "Reachable, unverified", title: `${v.host}: answered TLS; no certificate check recorded yet${checked}`, warn: true };
   // Reachable is dated by the last handshake this location completed (one
@@ -87,12 +104,14 @@ export function endpoint(v: Validator): { dot: string; word: string; title: stri
 
 /**
  * Upload readiness, a column of its own beside the endpoint's state, which it never moves: the server's own answer on
- * the newest checks, asked only of an endpoint reachable with its identity verified. Ready, and Not ready after two
+ * the newest checks, asked only of an endpoint reachable with its identity verified or, from app version 12, reachable
+ * in plaintext with a certificate that has only lapsed. Ready, and Not ready after two
  * answers in a row (one is in the words, as one timeout is not an outage), are words; anything else is a dash with its
  * reason, never an older answer shown as current.
  */
 export function readiness(v: Validator, reachable: boolean): { word: string; tone?: "ok" | "hold"; title: string } {
-  if (!reachable) return { word: "—", title: "Asked only of an endpoint that is reachable, with its identity verified." };
+  // an endpoint that answers in plaintext without showing this validator's key is reachable, and still not asked
+  if (!reachable) return { word: "—", title: otherPlain(v) ? "Asked only of an endpoint that is reachable and showed this validator's key." : "Asked only of an endpoint that is reachable, with its identity verified." };
   const at = whenUTC(v.readiness_checked_at);
   switch (v.readiness) {
     case "ready":
@@ -356,7 +375,7 @@ export default function Validators({ rows, window: win, notLive, loading, failed
                   : rows.length === 0 ? "No validators on record yet."
                   : needle ? `Nothing matches “${q}”.`
                   : filter === "unreachable" ? "Every registered endpoint answered its newest check."
-                  : filter === "cert" ? "No endpoint answered its newest check with a certificate a publisher rejects."
+                  : filter === "cert" ? "No endpoint shows a wrong certificate at its newest check."
                   : filter === "providers" ? "No bonded validator has registered a Fibre provider yet."
                   : "Every bonded validator has registered a Fibre provider."}
               </td></tr>
@@ -396,7 +415,8 @@ export default function Validators({ rows, window: win, notLive, loading, failed
                     </span>
                   </td>
                   <td className="num fig vt-vp">{named(ORDERS.power.label)}{int(v.voting_power)}</td>
-                  <td className="vt-ep"><span className="state" title={e.title}><i className={"dot " + e.dot} />{e.word}</span></td>
+                  {/* a lapsed certificate beside a plaintext answer: reachable, and what a client that requires TLS meets behind the amber dot */}
+                  <td className="vt-ep"><span className="state" title={e.title}><i className={"dot " + e.dot} />{e.word}</span>{e.note && <Warn text={e.note} />}</td>
                   {showHosting && <td className="vt-ho"><HostingCell h={v.hosting} /></td>}
                   <td className="num soft-col fig vt-en">{signed(v, e.dot === "none")}</td>
                   {/* a phone's row shows only a word: a lone dash there has no column to explain it */}

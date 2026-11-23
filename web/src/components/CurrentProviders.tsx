@@ -51,9 +51,11 @@ function ring(R: number) {
  * Current Fibre providers: the share of voting power held by validators with
  * a Fibre provider registered, in the middle of a dial: the bonded set once
  * round an open ring, one stretch per validator, as long as its voting power,
- * those with a Fibre provider first and lit, largest first, the ones a
- * publisher would not upload to at this observer's latest check (no answer,
- * or a certificate it rejects) and the ones whose server reports itself not
+ * those with a Fibre provider first and lit, largest first, the ones
+ * unreachable or with a wrong certificate at this observer's latest check (no
+ * answer; this validator's certificate not shown; or a lapsed one and, from
+ * app version 12, no plaintext answer either: lib/endpoint.ts) and the ones
+ * whose server reports itself not
  * ready for uploads after them in amber, then the others. The ⅔ a
  * blob needs to settle is a needle across it. Every validator with a Fibre
  * provider is a stretch of its own, however short, cut from the next by a
@@ -78,7 +80,7 @@ export default function CurrentProviders({ rows }: { rows: Validator[] | null })
 
   const byPower = (a: Validator, b: Validator) => (b.voting_power || 0) - (a.voting_power || 0);
   const reg = new Set(ready ? r!.registered.map((v) => v.address) : []);
-  // not ready, as the list's Not ready now: reachable with its certificate accepted, and its server reported itself not
+  // not ready, as the list's Not ready now: reachable (not a wrong certificate), and its server reported itself not
   // ready for uploads at its last two checks. Amber with the unreachable and the wrong certificates.
   const notReady = (v: Validator) => endpointState(v) === "reachable" && v.readiness === "not_ready";
   const held = (v: Validator) => isDown(endpointState(v)) || notReady(v);
@@ -154,7 +156,7 @@ export default function CurrentProviders({ rows }: { rows: Validator[] | null })
     <div className="cp" aria-busy={!ready || undefined}>
       <h2 id="readiness-h" className="ov-eyebrow">
         Current Fibre providers
-        <Info label="Current Fibre providers"><p>Share of the stake held by validators with a Fibre provider. A blob needs signatures from ⅔ of the stake to settle.</p><p>The ring is the whole bonded stake. Each stretch is one validator, as long as its voting power: those with a Fibre provider first, largest first; point at one to see its name and share. Amber: at Tensile&rsquo;s latest check its host did not answer (unreachable), or answered with a certificate a publisher rejects (wrong certificate), or its server reported itself not ready for uploads at its last two checks (not ready).</p></Info>
+        <Info label="Current Fibre providers"><p>Share of the stake held by validators with a Fibre provider. A blob needs signatures from ⅔ of the stake to settle.</p><p>The ring is the whole bonded stake. Each stretch is one validator, as long as its voting power: those with a Fibre provider first, largest first; point at one to see its name and share. Amber: at Tensile&rsquo;s latest check its host did not answer (unreachable), or did not show this validator&rsquo;s certificate, or showed a lapsed one and, from app version 12, did not answer in plaintext (wrong certificate), or its server reported itself not ready for uploads at its last two checks (not ready).</p></Info>
       </h2>
       <div className={`cp-dial${p ? " pick" : ""}`} style={{ width: g.w, height: g.h }} role="img"
         aria-label={ready ? `${pct!(regPower)} of voting power with a Fibre provider, ${int(r!.registered.length)} of ${int(r!.bonded.length)} validators${unreach.length ? `, ${int(unreach.length)} of them unreachable` : ""}${cert.length ? `, ${int(cert.length)} with a wrong certificate` : ""}${notready.length ? `, ${int(notready.length)} not ready` : ""}; ${pct!(quorum)} needed` : "Loading"}>

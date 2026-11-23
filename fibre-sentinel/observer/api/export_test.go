@@ -109,6 +109,11 @@ func NetworkJSON(st *store.Store, vantage, window string, asOf time.Time) ([]byt
 // between two calls of a check that remembers what the first one saw.
 func WithClock(f func() time.Time) Option { return withClock(f) }
 
+// ValBeatsSQL is the statement the validator rows read this observer's
+// heartbeats with (valBeatsSQL), over every validator: its arguments are the
+// window's start, its end and the vantage.
+func ValBeatsSQL() string { return valBeatsSQL("") }
+
 // FailDayPartsSave records err as the day partials' last write, as a write
 // of the files that failed records it (dayParts.save).
 func (s *Server) FailDayPartsSave(err error) {

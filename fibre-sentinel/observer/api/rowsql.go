@@ -25,7 +25,12 @@ func valClassesSQL(filter string) string {
 
 // latencyPopSQL is the population the service-time and transfer-rate
 // figures are drawn from: the assigned in-window readings that came back
-// HEALTHY (the stored class, not the effective one) with a duration.
+// HEALTHY (the stored class, not the effective one) with a duration. A
+// reading answered in plaintext (plaintext_ok = 1, from app version 12) is
+// in it with its whole duration, the TLS connection that failed first
+// included: the service time is this observer's wait, kept in the snapshot
+// and published by no route. The transfer rate is over the download step
+// alone, which on such a row is the plaintext connection's.
 const latencyPopSQL = `started_at >= ? AND started_at <= ? AND assigned = 1 AND phase = 'in_window'
 			  AND classification = 'HEALTHY' AND total_duration_ms > 0`
 
@@ -81,13 +86,24 @@ func valSeenSQL(filter string) string {
 
 // valBeatsSQL is this observer's own heartbeats per validator (the third
 // argument is its vantage): how many, how many completed TLS, how many of
-// those presented an endorsed certificate, and the newest of each kind.
+// those presented an endorsed certificate, the newest that was not reached
+// and the newest that was, and how many were answered.
+//
+// A check is reached when TCP connected and TLS completed or, from app
+// version 12, its plaintext connection answered (plaintext_ok, NULL on every
+// check that opened none). It is answered, the numerator of
+// reachability_window, when TLS completed with a certificate the validator's
+// consensus key endorsed or its plaintext connection answered. On a check
+// without plaintext_ok the last column is the fourth, and the two dates are
+// what they were. The third and fourth stay the certificate's own counts:
+// identity_rate_window is read from them alone.
 func valBeatsSQL(filter string) string {
 	return `SELECT validator_address, COUNT(*),
 			COALESCE(SUM(CASE WHEN tcp_ok = 1 AND tls_ok = 1 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN tcp_ok = 1 AND tls_ok = 1 AND identity_ok = 1 THEN 1 ELSE 0 END), 0),
-			MAX(CASE WHEN tcp_ok = 1 AND tls_ok = 1 THEN NULL ELSE started_at END),
-			MAX(CASE WHEN tcp_ok = 1 AND tls_ok = 1 THEN started_at END)
+			MAX(CASE WHEN tcp_ok = 1 AND (tls_ok = 1 OR COALESCE(plaintext_ok,0) = 1) THEN NULL ELSE started_at END),
+			MAX(CASE WHEN tcp_ok = 1 AND (tls_ok = 1 OR COALESCE(plaintext_ok,0) = 1) THEN started_at END),
+			COALESCE(SUM(CASE WHEN tcp_ok = 1 AND ((tls_ok = 1 AND identity_ok = 1) OR COALESCE(plaintext_ok,0) = 1) THEN 1 ELSE 0 END), 0)
 		FROM reachability WHERE started_at >= ? AND started_at <= ? AND outcome <> 'PROBE_ERROR' AND +vantage = ?` + filter + `
 		GROUP BY validator_address`
 }

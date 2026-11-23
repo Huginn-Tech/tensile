@@ -111,10 +111,13 @@ type rowPart struct {
 	// (valLatencyHistSQL, valThroughputHistSQL), ascending.
 	Lat  hbins `json:"lat,omitempty"`
 	Tput hbins `json:"tput,omitempty"`
-	// The heartbeats (valBeatsSQL).
+	// The heartbeats (valBeatsSQL). Answered is the checks that count as
+	// reached in reachability_window: TLS with a certificate the validator's
+	// consensus key endorsed, or from app version 12 a plaintext answer.
 	Beats    int64  `json:"beats,omitempty"`
 	Up       int64  `json:"up,omitempty"`
 	IdentUp  int64  `json:"ident_up,omitempty"`
+	Answered int64  `json:"answered,omitempty"`
 	LastDown string `json:"last_down,omitempty"`
 	LastUp   string `json:"last_up,omitempty"`
 }

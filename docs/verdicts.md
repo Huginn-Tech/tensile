@@ -224,8 +224,8 @@ by `TestClassify_UnattestedIsNeverAFault`.
 | outcome | meaning |
 |---|---|
 | `SERVED_OK` | shard returned, every row verifies against the commitment and the returned indices equal the assigned set |
-| `SERVER_ERROR` | the endpoint was reached, completed TLS, proved its identity and answered the RPC with an application error (gRPC `Internal`, `Unknown`, `DataLoss`, `Aborted`, or a `Canceled` the server sends while the request is still live on this side: the client takes it as the server's error and skips the shard; only a cancel of this observer's own is `PROBE_ERROR`). Deliberately not a reachability failure: calling it "unreachable" would be false about a server the observer just talked to. Deliberately not a fault either: the server did not say it lacks the shard |
-| `RPC_THROTTLED` | the endpoint was reached, proved its identity and refused the request with `ResourceExhausted` that is neither the observer's own receive bound (`received message larger than max`, a `PROBE_ERROR`; the bound is sized from the blob and recorded as `download.recv_limit`) nor the server's own send bound (`trying to send message larger than max`, a `SERVER_ERROR`: the validator's gRPC refuses to deliver a shard it holds): a refusal at the server's own limit. A Fibre server of celestia-app v11 or earlier has no such limit on downloads; one of v12 admits every request against a request-memory budget and a limit per source address, and answers with this code when one of them is full. The client takes it as the server's answer and skips the shard, and so does the reading (`THROTTLED`) |
+| `SERVER_ERROR` | the endpoint was reached, completed TLS, proved its identity and answered the RPC with an application error (gRPC `Internal`, `Unknown`, `DataLoss`, `Aborted`, or a `Canceled` the server sends while the request is still live on this side: the client takes it as the server's error and skips the shard; only a cancel of this observer's own is `PROBE_ERROR`). Deliberately not a reachability failure: calling it "unreachable" would be false about a server the observer just talked to. Deliberately not a fault either: the server did not say it lacks the shard. For a blob settled from app version 12 the same answer can come on the plaintext connection that follows a failed handshake or certificate: the endpoint was then reached in plaintext, and its identity was not verified on that connection |
+| `RPC_THROTTLED` | the endpoint was reached, proved its identity and refused the request with `ResourceExhausted` that is neither the observer's own receive bound (`received message larger than max`, a `PROBE_ERROR`; the bound is sized from the blob and recorded as `download.recv_limit`) nor the server's own send bound (`trying to send message larger than max`, a `SERVER_ERROR`: the validator's gRPC refuses to deliver a shard it holds): a refusal at the server's own limit. A Fibre server of celestia-app v11 or earlier has no such limit on downloads; one of v12 admits every request against a request-memory budget and a limit per source address, and answers with this code when one of them is full. The client takes it as the server's answer and skips the shard, and so does the reading (`THROTTLED`). For a blob settled from app version 12 the refusal can come on the plaintext connection that follows a failed handshake or certificate: the endpoint was then reached in plaintext, and its identity was not verified on that connection |
 | `PARTIAL` | fewer rows than assigned, the ones returned are valid |
 | `WRONG_ROWS` | rows returned but not the assigned set (`ShardMap.Verify` failed) |
 | `INVALID_ROWS` | rows returned but they fail commitment verification |
@@ -234,8 +234,8 @@ by `TestClassify_UnattestedIsNeverAFault`.
 | `TCP_REFUSED` | connection actively refused |
 | `TCP_TIMEOUT` | TCP connect timed out |
 | `TCP_UNREACHABLE` | network or host unreachable, DNS fine |
-| `TLS_HANDSHAKE_FAIL` | TCP fine, TLS 1.3 handshake failed |
-| `IDENTITY_FAIL` | handshake fine, certificate extension is not endorsed by this validator's consensus key |
+| `TLS_HANDSHAKE_FAIL` | TCP fine, TLS 1.3 handshake failed. For a blob settled from app version 12, and for a heartbeat while the chain is at it, the request then opens one plaintext connection to the same address (`plaintext` on the row, below) |
+| `IDENTITY_FAIL` | handshake fine, certificate extension is not endorsed by this validator's consensus key. From app version 12 the same plaintext connection follows |
 | `RPC_UNAVAILABLE` | gRPC Unavailable after a good handshake |
 | `RPC_DEADLINE` | earlier rows: the download did not finish within the observer's own deadline (base plus shard size at 1 MiB/s); the observer gave up, the validator was not judged |
 | `RPC_TIMEOUT` | the request ran out of the Fibre client's 15 s after the connection was made: the validator's slowness, as the client meets it (`UNREACHABLE`) |
@@ -247,6 +247,55 @@ by `TestClassify_UnattestedIsNeverAFault`.
 | `PROBE_ERROR` | the observer's own probe failed (bug or config), not the target; at a full reading also a failure that rests on this observer's own network, resolver or clock (see "When a failure counts"), with the wire outcome kept in `raw_error` |
 | `MISSED` | the reading, or a request or later attempt of a full reading, could not start before its deadline (earlier rows: the scheduled point elapsed before the prober ran it) |
 
+### The plaintext connection, from app version 12
+
+From app version 12 celestia-app's Fibre client connects to a server in
+plaintext first: it writes the HTTP/2 preface in clear and waits up to 5 s
+for the server's SETTINGS frame, and only a server that does not answer is
+tried over TLS. Such a client never sees the certificate. Tensile keeps TLS
+1.3 and the certificate check first, at every app version, and from version
+12 adds one step: a request whose handshake or certificate failed with TCP
+connected (`TLS_HANDSHAKE_FAIL`, `IDENTITY_FAIL`) opens one plaintext
+connection to the same address, once the first is closed, and does what the
+client does on it. The row records it as `plaintext`: `attempted`, `ok` (the
+SETTINGS frame came back), `duration_ms` and `error`. A row without the
+field opened no such connection: every row before version 12, and every row
+whose TLS and certificate passed.
+
+The rule a request runs under is the blob's: `settlement_app_version` on the
+publication record, the app version of its settlement block. A heartbeat has
+no blob and runs under the version the chain is at when its round starts.
+
+- **A reading.** When the endpoint answers in plaintext, the same
+  `DownloadShard` is sent on that connection, and the row's outcome, rows
+  and class are that answer's: served, not found, a server error and so on,
+  as on any other row. `tls` and `identity` on the row stay what the first
+  connection showed, and a reason that says how the endpoint was reached (a
+  server error, a refusal at the server's limit) begins "endpoint reached in
+  plaintext". When it does not answer, the row is the handshake's or the
+  certificate's, as before, and its reason says the endpoint did not answer
+  in plaintext either.
+- **A heartbeat.** The outcome stays the TLS connection's, so `REACHABLE`
+  keeps meaning that TLS and the certificate passed. The plaintext answer is
+  recorded beside it, and the readiness question, when asked, rides the
+  plaintext connection that answered.
+
+The plaintext connection is opened inside the request's own time, never
+after it. A reading's request has the client's 15 s as a whole, with the
+lookup, the connect and the handshake inside them, so a handshake that
+neither completes nor fails before the 15 s are over is not followed by a
+plaintext connection: the row is what it was before version 12 and carries
+no `plaintext`. The default client starts in plaintext and does not wait on
+that handshake, so on such a host this reading is stricter than the client.
+A handshake or certificate that fails with time left is followed by one: it
+waits for the SETTINGS frame 5 s or what is left of the request, whichever
+is less, and the download on it has what is left after that. A heartbeat
+bounds its handshake at 10 s inside a longer request, so it always has the
+time to ask.
+
+Below version 12 nothing here applies: no plaintext connection is opened and
+no row carries the field.
+
 ## Classifications (the verdict)
 
 One sentence each, and what a reader should conclude.
@@ -254,13 +303,13 @@ One sentence each, and what a reader should conclude.
 | classification | when | conclude |
 |---|---|---|
 | `HEALTHY` | assigned validator returned `SERVED_OK` in window or in grace | the validator kept its promise at this point in time |
-| `FAULT` | an identity-verified endpoint, for a shard the chain proves it stored, **said it has no such shard** (`NOT_FOUND` in window) or **returned bytes that do not verify against the commitment** (`INVALID_ROWS`, any phase). A third arm, rows outside this promise's assignment that verify against nothing (`WRONG_ROWS`/`PARTIAL` without `commitment_verified`, in window or grace), exists in the code as a guard but cannot be produced by the prober, which files rows that fail the commitment as `INVALID_ROWS` | the validator did not serve a shard the chain records it as obliged to hold, at a moment inside that obligation. That is what the row says, and it is the most it says: `x/fibre` calls this parameter a *minimum local retention* — upstream's own words are "the minimum local duration validators keep uploaded shards" (`x/fibre/types/params.go`) and "the on-chain local retention floor for uploaded shards" (`celestia/fibre/v1/query.proto`) — and the chain neither checks it nor penalises missing it. "Broke its promise" is a heavier sentence than the protocol supports; this row is the observation, not a verdict about intent. It counts against the validator when it is the validator's last answer at a full reading (see "When a failure counts"); at a reading before full readings, only when the blob could not be reconstructed. Two conditions, each reproducible by anyone who repeats the probe. At the reading, an answer no client can use (an empty shard, an RLC vector of the wrong length, a reply over the protocol's message bound) is `MALFORMED_SHARD`, filed `SERVER_ERROR`: the client skips such a shard, so it is the validator's rows not coming back. On rows of the earlier schedule the same parse failure was the observer's gap (`PROBE_ERROR`, `shard shape:` on the row). Neither is `INVALID_ROWS`: the commitment check is the only thing that turns bytes into that fault. Every request of a reading carries the phase the reading started in, so a request this observer's own limits held back is judged as if it had been made at once. One margin: a `NOT_FOUND` whose answer arrives within 30 s of `must_serve_until` is graded as grace (`TOLERATED`, counted neither way) and the row says `phase_note: not_found_at_deadline`, because the server prunes on a minute tick against its own clock; only a request held back to the deadline itself can meet it. The count beside a validator's name is `obligations.broken`: one per shard signed for and not handed over, at the reading and each time it was asked again (before full readings: from a blob that could not be reconstructed) |
+| `FAULT` | an identity-verified endpoint, for a shard the chain proves it stored, **said it has no such shard** (`NOT_FOUND` in window) or **returned bytes that do not verify against the commitment** (`INVALID_ROWS`, any phase). A third arm, rows outside this promise's assignment that verify against nothing (`WRONG_ROWS`/`PARTIAL` without `commitment_verified`, in window or grace), exists in the code as a guard but cannot be produced by the prober, which files rows that fail the commitment as `INVALID_ROWS`. For a blob settled from app version 12, also an endpoint that gave one of these answers in plaintext after its handshake or certificate failed: its identity was not verified on that connection (`plaintext` on the row says which it was), and it is the answer the default client gets from the validator's registered host | the validator did not serve a shard the chain records it as obliged to hold, at a moment inside that obligation. That is what the row says, and it is the most it says: `x/fibre` calls this parameter a *minimum local retention* — upstream's own words are "the minimum local duration validators keep uploaded shards" (`x/fibre/types/params.go`) and "the on-chain local retention floor for uploaded shards" (`celestia/fibre/v1/query.proto`) — and the chain neither checks it nor penalises missing it. "Broke its promise" is a heavier sentence than the protocol supports; this row is the observation, not a verdict about intent. It counts against the validator when it is the validator's last answer at a full reading (see "When a failure counts"); at a reading before full readings, only when the blob could not be reconstructed. Two conditions, each reproducible by anyone who repeats the probe. At the reading, an answer no client can use (an empty shard, an RLC vector of the wrong length, a reply over the protocol's message bound) is `MALFORMED_SHARD`, filed `SERVER_ERROR`: the client skips such a shard, so it is the validator's rows not coming back. On rows of the earlier schedule the same parse failure was the observer's gap (`PROBE_ERROR`, `shard shape:` on the row). Neither is `INVALID_ROWS`: the commitment check is the only thing that turns bytes into that fault. Every request of a reading carries the phase the reading started in, so a request this observer's own limits held back is judged as if it had been made at once. One margin: a `NOT_FOUND` whose answer arrives within 30 s of `must_serve_until` is graded as grace (`TOLERATED`, counted neither way) and the row says `phase_note: not_found_at_deadline`, because the server prunes on a minute tick against its own clock; only a request held back to the deadline itself can meet it. The count beside a validator's name is `obligations.broken`: one per shard signed for and not handed over, at the reading and each time it was asked again (before full readings: from a blob that could not be reconstructed) |
 | `UNREACHABLE` | assigned and attested, in window, and the observer could not complete a conversation at all: `DNS_FAIL`, `TCP_REFUSED`, `TCP_TIMEOUT`, `TCP_UNREACHABLE`, `TLS_HANDSHAKE_FAIL`, `RPC_UNAVAILABLE`, `RPC_TIMEOUT`, `RPC_ERROR` | no answer within the client's 15 s (connect and TLS included), dialled twice at the reading's own request (the client's re-dial) and once at a later attempt. It is not served, as a reader using the client meets it, when it is the validator's last answer and none of its requests was this observer's gap (before full readings: only on a blob that could not be reconstructed). At the reading, an ICMP unreachable from the path ("no route to host", "network is unreachable" while this machine has a route out, "host is down") is that validator's host not answering (`TCP_UNREACHABLE`); only a failure that never left this machine (no route out, no local address, a local socket error) is filed as the observer's own, `PROBE_ERROR`. At a full reading so is a connect that timed out while this observer reached no server and the other validators' endpoints it tried did not answer either, an ICMP unreachable while its connections over the same IP version were not shown reaching other servers, a lookup that failed other than with "no such host" while its resolver was not shown working, and a timeout after its own resolver took more than 5 s of the request while the resolver was not shown working ("When a failure counts") |
 | `NOT_REGISTERED` | assigned validator with no Fibre host in `x/valaddr` at the time of the probe (`NO_REGISTERED_HOST`) | a registry state, not a refusal. Jailing and unbonding remove a provider from `AllBondedFibreProviders` while the chain keeps the entry: it is garbage-collected only once the validator is gone from staking state, or, through app v11, jailed and not bonded for longer than its unbonding time plus seven days; from v12, not bonded for longer than that, jailed or not (a validator that never bonded loses its entry at the next sweep), and a host can be registered only while the validator is bonded |
 | `SHADOWED_SHARD` | assigned validator returned rows that **verify against the blob commitment**, are not this promise's assignment (`WRONG_ROWS` or `PARTIAL` with `commitment_verified`), and are **exactly the row set another settled promise over the same commitment assigns to this validator** (`shadowed_by` names it) | that promise answered in this one's place. `DownloadShard` is addressed by the commitment alone; the Fibre store keeps every promise's shard side by side (`Put` "stored independently without deduplication") and `Get(commitment)` returns the first readable one in promise-hash order, so the validator has no way to tell the two apart. Its rows came back verified, so at the reading it is served. Without a matching promise the same wire result is `UNMATCHED_GENUINE`, and that verdict is drawn late (see "Deferred verdicts"): the order is by hash, not by time, so a promise settled after the probe can be the one that answered |
 | `UNMATCHED_GENUINE` | assigned validator returned rows that verify against the blob commitment but match no settled promise's assignment for it, judged once every promise that could own them is on record | a shard uploaded for a promise that never settled is on disk until its prune and never on chain, and answers whenever its hash sorts first; the validator is serving genuine data of the blob. Before full readings its rows came back verified, so it was served, indices on the row. At a full reading only the validator's own rows serve: a short shard whose rows are all its own (`PARTIAL`, `rows_subset_of_assignment`) is not served, and other rows (`WRONG_ROWS`, or a `PARTIAL` that is not all its own) are this observer's gap, counted neither way, because under hash-order serving they show neither that it holds its rows nor that it does not |
-| `IDENTITY_EXPIRED` | certificate endorsed by the right consensus key, but its signed validity window has lapsed or has not started | a renewal running late. Endpoint hygiene, not impersonation and not a retention failure. The client rejects the certificate all the same, so it is not served (before full readings: only on a blob that could not be reconstructed). At a full reading, a window whose edge lies within this observer's measured clock offset and a minute of the request rests on this observer's clock, and is its gap (`PROBE_ERROR`) |
-| `IDENTITY_MISMATCH` | certificate not endorsed by this validator's consensus key, any validator, any phase (judged before attestation: a certificate is a property of the endpoint) | no client will download from this endpoint, so it is as unusable as one that does not answer. Shown as the endpoint's status; not served (before full readings: only on a blob that could not be reconstructed) |
+| `IDENTITY_EXPIRED` | certificate endorsed by the right consensus key, but its signed validity window has lapsed or has not started | a renewal running late. Endpoint hygiene, not impersonation and not a retention failure. The client rejects the certificate all the same, so it is not served (before full readings: only on a blob that could not be reconstructed). At a full reading, a window whose edge lies within this observer's measured clock offset and a minute of the request rests on this observer's clock, and is its gap (`PROBE_ERROR`). For a blob settled from app version 12, where the default client connects in plaintext and never sees the certificate, a reading's row has this class only when the endpoint did not answer in plaintext either (the reason ends ", and the endpoint did not answer in plaintext"); one that answered has the class of what it answered on that connection |
+| `IDENTITY_MISMATCH` | certificate not endorsed by this validator's consensus key, any validator, any phase (judged before attestation: a certificate is a property of the endpoint) | no client will download from this endpoint, so it is as unusable as one that does not answer. Shown as the endpoint's status; not served (before full readings: only on a blob that could not be reconstructed). For a blob settled from app version 12 a reading's row has this class only when the endpoint did not answer in plaintext either, and its reason says so ("TLS certificate is not endorsed by this validator's consensus key, and the endpoint did not answer in plaintext"); one that answered has the class of what it answered on that connection. An endpoint check keeps the certificate's outcome either way, with the plaintext answer beside it (reason "...; the endpoint answered in plaintext") |
 | `SERVER_ERROR` | assigned and attested, in window, and the endpoint answered with an application error instead of the shard (`SERVER_ERROR` outcome) | the server was reached and did not hand over the shard. Not served when it persists each time the validator is asked (before full readings: only on a blob that could not be reconstructed); a server that errors at every reading is visible as such on its own page. On earlier rows, in grace it is `TOLERATED`, after the window `UNREACHABLE_POST_WINDOW` |
 | `THROTTLED` | assigned and attested, in window, and the endpoint refused the download at a limit of its own (`ResourceExhausted`, the `RPC_THROTTLED` outcome) | the server was reached and declined to serve. The client takes the refusal as the server's answer and moves on without the rows, and so does the reading, so it is the validator not serving: not served when it persists each time the validator is asked (before full readings: only on a blob that could not be reconstructed) |
 | `TOLERATED` | assigned validator, grace phase: `NOT_FOUND` or unreachable | honest pruning lag; do not read anything into it |
@@ -350,7 +399,10 @@ One sentence each, and what a reader should conclude.
     rows that do not verify or fewer of its own than it holds, a timeout, a
     refusal at the server's own limit, a server error, a certificate the client rejects, no
     registered host; before full readings, the blob was unavailable and its
-    rows did not come back;
+    rows did not come back. For a blob settled from app version 12 a
+    handshake or a certificate that failed is that answer only when the
+    endpoint did not answer in plaintext either: one that answered is judged
+    on what it answered there;
   - `not_counted` — anything else once the window has closed: this
     observer's gap among its answers (its own network, resolver or clock
     included, and rows of the blob that are not the validator's own), an
@@ -446,20 +498,31 @@ One sentence each, and what a reader should conclude.
   classification is a function of the wire result and the code; with these
   fields both halves are on the row.
 - **Reachability** (`reachability_window`) is heartbeats that completed TLS
-  with a certificate the validator's consensus key endorsed, over heartbeats
-  sent, per validator and network-wide. The numerator is `tcp_ok = 1 AND
-  tls_ok = 1 AND identity_ok = 1`: a certificate a publisher rejects is no
-  more use to it than no answer. The identity rate ("Endorsed", over the
-  completed handshakes alone) is computed and no longer served
-  (`identity_status` is the published word). Heartbeats exist only
+  with a certificate the validator's consensus key endorsed, or, from app
+  version 12, were answered in plaintext, over heartbeats sent, per
+  validator and network-wide. The numerator is `tcp_ok = 1 AND ((tls_ok = 1
+  AND identity_ok = 1) OR plaintext_ok = 1)`: a certificate a publisher
+  rejects is no more use to it than no answer, and from version 12 the
+  default client connects in plaintext and never sees it. `plaintext_ok` is
+  empty on every heartbeat that opened no plaintext connection, which is
+  every one before version 12, so those count as they did. The identity
+  rate ("Endorsed", over the completed handshakes alone) is the
+  certificate's own figure at every version: a plaintext answer is in
+  neither its numerator nor its denominator. It is computed and no longer
+  served (`identity_status` is the published word). Heartbeats exist only
   while the validator is in `AllBondedFibreProviders`, so a jailed or
   unbonded validator's denominator stops growing and the table prints no
   percentage for it. The table's status word is liveness only: the chain's
   own `jailed` and `bond_status` first, then `host`, then the latest
   handshake; a fault never appears there, it has its own column. "Reachable
   now" (`reachable`) is the newest heartbeat or probe (any phase, assigned or
-  not, gaps excluded) with TCP and TLS both successful. `last_reachable_at`
-  and `last_unreachable_at` say how long the current state has held.
+  not, gaps excluded) with TCP successful and either TLS successful or, from
+  app version 12, a plaintext answer (`tcp_ok AND (tls_ok OR plaintext_ok)`).
+  `plaintext` on the validator says whether the endpoint answered in
+  plaintext at the check the state is read from, and is absent when that
+  check opened no plaintext connection. `last_reachable_at`
+  and `last_unreachable_at` say how long the current state has held, by the
+  same rule.
 - **A closed endpoint row** (`closed_reason = left_bonded_provider_list`)
   no longer lends its host to the validator row. `host` is empty, and
   `last_host` / `endpoint_closed_at` say what was registered and when it left
@@ -481,11 +544,25 @@ One sentence each, and what a reader should conclude.
   figure rises with stake by construction; and it is bytes rather than rows
   because a row is as wide as its blob's square. The whole-probe latency,
   dial to verified rows (p50 and p95), is still computed and no longer
-  served.
+  served. On a row answered in plaintext (from app version 12) it includes
+  the TLS connection that failed first, which the default client never
+  opens.
 - **TLS identity status** = the latest identity result: verified; expired
   (`IDENTITY_FAIL` with a stale reason: the right key, a lapsed window);
   mismatch (any other `IDENTITY_FAIL`); unverified (TLS completed, no
   identity verdict recorded); no TLS (`TLS_HANDSHAKE_FAIL`); or unreachable.
+  It is the certificate's word at every app version. From version 12 an
+  endpoint can be reachable beside any of them: expired or mismatch with
+  `plaintext` true, and no TLS when it answers in plaintext and completes no
+  handshake (one such check after one that completed TLS keeps the earlier
+  word, as one failed check is not an outage). A reading of a blob settled
+  below version 12 asks in TLS alone; when it is the newest answer and its
+  certificate was refused, `plaintext` is the answer of the endpoint check
+  before it, so the state does not change with whichever row came last.
+  Readiness is published for a
+  verified endpoint, and from version 12 also for one that answers in
+  plaintext with a certificate that has only lapsed; an endpoint that did
+  not show this validator's key has its answer left in the record.
   Observer-side `PROBE_ERROR` heartbeats are left out of every reachability
   figure, as their probe-side twins are.
 - `PROBE_ERROR`, `NOT_PROBED` and `MISSED` are excluded from every rate and
@@ -544,7 +621,9 @@ judged on its own answers, whatever the blob came to:
   cannot tell apart from its own (`probe.FullServed`);
 - **not served** by its last answer, when none served and none was this
   observer's gap: no such shard, rows that do not verify or fewer of its
-  own than it holds, a wrong or lapsed certificate, no registered host, an
+  own than it holds, a wrong or lapsed certificate (for a blob settled from
+  app version 12, only when the endpoint did not answer in plaintext
+  either), no registered host, an
   endpoint that could not be reached, a timeout, a refusal at the server's
   own limit or a server error, every time it was asked (`FAULT`, `UNREACHABLE`,
   `IDENTITY_MISMATCH`, `IDENTITY_EXPIRED`, `SERVER_ERROR`, `THROTTLED`,
@@ -686,7 +765,10 @@ what the measurement cannot separate.
   allows 16 connections per source address by default
   (`max_connections_per_ip`) and closes the rest at once, so the prober
   holds at most 12 connections to one server at a time, which leaves room
-  for the endpoint check from the same address. Rows
+  for the endpoint check from the same address. The plaintext connection
+  of version 12 is opened only after the TLS one is closed and inside the
+  same place among the 12, so a request still holds one connection at a
+  time. Rows
   from builds before this one opened a
   second connection for the download and carry no `shared_with_download`;
   on those, a second backend behind the same host:port could answer the

@@ -50,11 +50,11 @@ const VERDICTS: Record<string, Def> = {
   },
   IDENTITY_EXPIRED: {
     label: "certificate expired", tier: "hold",
-    def: "The right key signed the certificate, but outside its validity window. Not served when it is the validator's last answer, unless one of its requests failed on Tensile's side, was not made, or brought back rows of the blob that are not its own.",
+    def: "The right key signed the certificate, but outside its validity window. Not served when it is the validator's last answer, unless one of its requests failed on Tensile's side, was not made, or brought back rows of the blob that are not its own. From app version 12 only when the endpoint did not answer in plaintext either.",
   },
   IDENTITY_MISMATCH: {
     label: "wrong certificate", tier: "hold",
-    def: "The certificate is not signed by this validator's consensus key. Not served when it is the validator's last answer, unless one of its requests failed on Tensile's side, was not made, or brought back rows of the blob that are not its own.",
+    def: "The certificate is not signed by this validator's consensus key. Not served when it is the validator's last answer, unless one of its requests failed on Tensile's side, was not made, or brought back rows of the blob that are not its own. From app version 12 only when the endpoint did not answer in plaintext either.",
   },
   SERVER_ERROR: {
     label: "server error", tier: "hold",

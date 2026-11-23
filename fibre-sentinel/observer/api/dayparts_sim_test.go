@@ -793,6 +793,20 @@ func (s *sim) heartbeat(v simVal, vantage string, at time.Time) probe.Measuremen
 		m.TLS = probe.TLSResult{Attempted: true, OK: true, DurationMS: 20, Version: "1.3"}
 		m.Identity = probe.IdentityResult{Attempted: true, OK: s.rng.IntN(20) != 0}
 		m.Outcome = probe.OutcomeReachable
+		// A check whose certificate was refused carries the plaintext
+		// connection of app version 12, so every day has checks whose
+		// plaintext_ok the figures read: answered on the odd ten minutes,
+		// not on the even ones, and on the hour and the half hour after a
+		// handshake that failed instead of a certificate. Chosen by the
+		// time, not drawn: the record's other lines are what they were.
+		if !m.Identity.OK {
+			m.Plaintext = &probe.PlaintextResult{Attempted: true, OK: at.Minute()%20 != 0, DurationMS: 9}
+			if at.Minute()%30 == 0 {
+				m.TLS = probe.TLSResult{Attempted: true, DurationMS: 20, Error: "tls: first record does not look like a TLS handshake"}
+				m.Identity = probe.IdentityResult{}
+				m.Outcome = probe.OutcomeTLSFail
+			}
+		}
 	}
 	m.TotalDurationMS = 40
 	return m

@@ -25,8 +25,10 @@ import { PillPicker, FRESH_MS, HOLD_MS, ROTATE_MS, missed } from "@/lib/pillpick
  *
  * Every place is a disc ringed in its state's colour carrying its count; a
  * lone host is a solid dot. Hosts close together on screen share one badge
- * (badges never touch). A badge with a host that is unreachable, answers
- * with a wrong certificate (one a publisher rejects) or reported itself not
+ * (badges never touch). A badge with a host that is unreachable, shows a
+ * wrong certificate (it did not show this validator's, or showed a lapsed one
+ * and, from app version 12, did not answer in plaintext either: lib/endpoint.ts)
+ * or reported itself not
  * ready for uploads (the list's Not ready: two checks in a row) carries an
  * amber pip on its rim, and one whose hosts all are turns amber; the map
  * shows whether a host can take an upload now, what was served is on each
@@ -52,14 +54,14 @@ import { PillPicker, FRESH_MS, HOLD_MS, ROTATE_MS, missed } from "@/lib/pillpick
  * hosts give it, so it never opens at one size and steps back to another.
  */
 
-type Host = { v: Validator; state: EndpointState; /** reachable, its certificate accepted, and its server reported itself not ready (as the dial's Not ready) */ notReady: boolean; share: number; cc: string; city: string; loc: string; lon: number; lat: number; ux: number; uy: number; provider: string };
+type Host = { v: Validator; state: EndpointState; /** reachable (not a wrong certificate), and its server reported itself not ready (as the dial's Not ready) */ notReady: boolean; share: number; cc: string; city: string; loc: string; lon: number; lat: number; ux: number; uy: number; provider: string };
 type Cluster = { id: string; hosts: Host[]; ux: number; uy: number; locs: number; ccs: string[] };
 /** the visible part of the map, in map units: top-left corner and width (height follows the box) */
 type View = { x: number; y: number; w: number };
 
 const STATE_WORD: Record<EndpointState, string> = { reachable: "reachable", unreachable: "unreachable", cert: "wrong certificate", none: "not checked yet" };
 const STATE_VAR: Record<EndpointState, string> = { reachable: "var(--accent)", unreachable: "var(--hold)", cert: "var(--hold)", none: "var(--pending)" };
-/** amber on the map: a publisher will not upload to it, or its upload may fail, whichever the reason */
+/** amber on the map: unreachable, a wrong certificate, or an upload to it may fail, whichever the reason */
 const amber = (h: Host) => isDown(h.state) || h.notReady;
 /** a host's standing in words, and its colour */
 const wordOf = (h: Host) => (h.notReady ? "not ready" : STATE_WORD[h.state]);
@@ -807,7 +809,7 @@ export default function HostMap({ rows }: { rows: Validator[] | null }) {
         </div>
         {/* no heading of its own: the counts on the bar say what the map shows, and "Current Fibre providers" below is the one heading */}
         <div className="cm-title">
-          <p className="cm-key" title="Observed by Tensile: whether each registered host answered its latest endpoint check with a certificate a publisher accepts, and whether its server reported itself not ready for uploads at its last two checks">
+          <p className="cm-key" title="Observed by Tensile: whether each registered host answered its latest endpoint check and showed this validator's key, and whether its server reported itself not ready for uploads at its last two checks">
             <Eye />
             <span><i className="k-ok" />reachable</span>
             <span><i className="k-hold" />unreachable<span className="k-also"> or not ready</span></span>

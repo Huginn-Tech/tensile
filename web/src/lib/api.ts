@@ -139,7 +139,7 @@ export type Network = {
   registered_endpoints: number;
   /** a census of the endpoints as of their newest evidence */
   reachability: Rate;
-  /** every heartbeat in the window that completed TLS, over every one sent */
+  /** every heartbeat in the window that was answered (TLS with the validator's certificate, or from app version 12 plaintext), over every one sent */
   reachability_window: Rate;
   /** one per (validator, blob) endorsed, judged on the validator's own answers at the blob's reading; the headline */
   obligations: Obligations;
@@ -245,6 +245,11 @@ export type Validator = {
   identity_status: string;
   identity_reason?: string;
   /**
+   * whether the endpoint answered in plaintext at its newest check; absent when the check did not try (before app
+   * version 12, or TLS and certificate passed)
+   */
+  plaintext?: boolean;
+  /**
    * Another vantage whose check of the same host, in the last fifteen minutes,
    * completed the handshake while this observer's own checks failed; the
    * state is then "reachable" on its word, and last_endpoint_check is still
@@ -262,7 +267,9 @@ export type Validator = {
    * only; not_reported: it does not answer the question; unchecked: the
    * newest heartbeat could not ask or got no answer (readiness_last_answer is
    * then the one before it). Absent unless reachable with a verified identity
-   * and asked. A record of its own: reachable and every rate stay as they are.
+   * and asked; from app version 12 also given for an endpoint that answers in
+   * plaintext with a certificate that has only lapsed, asked on that
+   * connection. A record of its own: reachable and every rate stay as they are.
    */
   readiness?: UploadReadiness;
   /** true when readiness is ready, false when not_ready, else null */
@@ -287,7 +294,8 @@ export type Validator = {
 export type ValidatorDetail = Validator & {
   /**
    * How often this observer completed a TLS conversation with the endpoint
-   * over the window, from the five-minute handshake. The one stability figure
+   * over the window (from app version 12 a plaintext answer counts too), from
+   * the five-minute handshake. The one stability figure
    * here whose coverage does not depend on being assigned or attested
    * anything: a validator the publisher never collected a signature from
    * still gets 288 samples a day.
@@ -395,6 +403,8 @@ export type Probe = {
   total_duration_ms: number;
   raw_error?: string;
   retry_first_outcome?: string;
+  /** whether this request's plaintext connection answered; absent when none was opened (see Validator.plaintext) */
+  plaintext?: boolean;
   /** the evidence behind the verdict, on rows that carry it (schema 9 and later), with ?rows=1 */
   row_indices?: number[];
   rows_sha256?: string;
@@ -1566,6 +1576,8 @@ export type EndpointCheck = {
   tls_ms: number;
   identity_ok: boolean;
   identity_reason?: string;
+  /** whether the endpoint answered on the plaintext connection this check opened; absent when it opened none (see Validator.plaintext) */
+  plaintext_ok?: boolean;
   raw_error?: string;
   vantage: string;
   /** what this check got when it asked whether the endpoint is ready to take uploads; absent when nothing was asked */

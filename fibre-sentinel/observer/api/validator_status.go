@@ -27,12 +27,15 @@ type validatorStatus struct {
 	Window     Window `json:"window"`
 	ComputedAt string `json:"computed_at"`
 	// Jailed and BondStatus are the chain's word; the rest is this
-	// observer's.
+	// observer's. Plaintext is whether the endpoint answered in plaintext at
+	// the check its state is read from, absent when that check did not try
+	// (validatorRow.Plaintext).
 	Jailed          bool    `json:"jailed"`
 	BondStatus      string  `json:"bond_status,omitempty"`
 	EndpointState   string  `json:"endpoint_state,omitempty"`
 	Reachable       *bool   `json:"reachable"`
 	IdentityStatus  string  `json:"identity_status"`
+	Plaintext       *bool   `json:"plaintext,omitempty"`
 	LastReachableAt *string `json:"last_reachable_at"`
 	// Obligations is served and not served over the window, and the
 	// service rate between them (see obligationStats).
@@ -56,9 +59,13 @@ type statusSigning struct {
 	LastEndorsedAt *string `json:"last_endorsed_at"`
 }
 
+// statusCheck is the newest endpoint check in short. PlaintextOK is whether
+// the endpoint answered on the plaintext connection the check opened, absent
+// when it opened none (endpointCheck.PlaintextOK).
 type statusCheck struct {
-	At      string `json:"at"`
-	Outcome string `json:"outcome"`
+	At          string `json:"at"`
+	Outcome     string `json:"outcome"`
+	PlaintextOK *bool  `json:"plaintext_ok,omitempty"`
 }
 
 func statusOf(v validatorRow, win Window, at time.Time, check *endpointCheck) validatorStatus {
@@ -66,13 +73,13 @@ func statusOf(v validatorRow, win Window, at time.Time, check *endpointCheck) va
 		Address: v.Address, ConsAddress: v.ConsAddress, Operator: v.Operator, Moniker: v.Moniker, Host: v.Host,
 		Window: win, ComputedAt: at.UTC().Format(time.RFC3339Nano),
 		Jailed: v.Jailed, BondStatus: v.BondStatus, EndpointState: v.EndpointState, Reachable: v.Reachable,
-		IdentityStatus: v.IdentityStatus, LastReachableAt: v.LastReachableAt,
+		IdentityStatus: v.IdentityStatus, Plaintext: v.Plaintext, LastReachableAt: v.LastReachableAt,
 		Obligations:       statusObligations{Served: v.Obligations.Served, Broken: v.Obligations.Broken, Rate: v.Obligations.Rate},
 		ProvisionalFaults: v.ProvisionalFaults,
 		Signing:           statusSigning{Assigned: v.Signing.Assigned, Signed: v.Signing.Signed, LastEndorsedAt: v.Signing.LastEndorsedAt},
 	}
 	if check != nil {
-		out.LastEndpointCheck = &statusCheck{At: check.At, Outcome: check.Outcome}
+		out.LastEndpointCheck = &statusCheck{At: check.At, Outcome: check.Outcome, PlaintextOK: check.PlaintextOK}
 	}
 	return out
 }

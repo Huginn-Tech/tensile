@@ -49,10 +49,25 @@ func TestTheNextRunCutsATornTail(t *testing.T) {
 
 // One request is bounded as a whole: its steps' bounds and a few seconds,
 // the identity check's and the readiness question's at probe's defaults when
-// the heartbeat sets none.
+// the heartbeat sets none. Under the rule of app version 12 the bound has
+// room for the one plaintext connection besides: one more connect at its
+// bound and the five seconds a client waits for the server's first frame;
+// below it the bound is what it was.
 func TestARequestIsBoundedAsAWhole(t *testing.T) {
-	got := requestBound(probe.StepTimeouts{DNS: 5 * time.Second, TCP: 5 * time.Second, TLS: 10 * time.Second})
-	if want := 20*time.Second + probe.DefaultStepTimeouts().Identity + probe.DefaultStepTimeouts().Health + 5*time.Second; got != want {
+	to := probe.StepTimeouts{DNS: 5 * time.Second, TCP: 7 * time.Second, TLS: 10 * time.Second}
+	want := 22*time.Second + probe.DefaultStepTimeouts().Identity + probe.DefaultStepTimeouts().Health + 5*time.Second
+	if got := requestBound(to, false); got != want {
 		t.Fatalf("bound %s, want %s", got, want)
+	}
+	if got := requestBound(to, true); got != want+7*time.Second+5*time.Second {
+		t.Fatalf("bound with a plaintext connection %s, want %s", got, want+12*time.Second)
+	}
+	// the connect's bound at probe's default when the heartbeat sets none
+	to.TCP = 0
+	if got, base := requestBound(to, true), requestBound(to, false); got != base+probe.DefaultStepTimeouts().TCP+5*time.Second {
+		t.Fatalf("bound with a plaintext connection %s over %s", got, base)
+	}
+	if probe.PlaintextAppVersion != 12 {
+		t.Fatalf("the rule starts at app version %d, want 12", probe.PlaintextAppVersion)
 	}
 }

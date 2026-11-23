@@ -991,7 +991,11 @@ func (p *Prober) finish(b *blobReading) {
 }
 
 // inputFor is one request's input: the Fibre client's rules, the blob's
-// shared verifier.
+// shared verifier, and, for a blob settled at or above PlaintextAppVersion,
+// the plaintext connection after a failed handshake or certificate. The
+// switch is the blob's own settlement block (scan.Publication), never the
+// chain's version when the request is made: a blob settled below it is read
+// over TLS alone for good.
 func (p *Prober) inputFor(pub scan.Publication, t Target, pt SchedulePoint, commitment [32]byte, rec ShardVerifier, shadowGap string) Input {
 	return Input{
 		Vantage:             p.cfg.Vantage,
@@ -1013,6 +1017,7 @@ func (p *Prober) inputFor(pub scan.Publication, t Target, pt SchedulePoint, comm
 		Shadowers:           p.feed.shadowersFor(pub.PromiseHash, pub.Promise.Commitment, t.AddressHex),
 		ShadowGap:           shadowGap,
 		Observer:            p.observerInfo(),
+		PlaintextFallback:   pub.SettlementAppVersion >= PlaintextAppVersion,
 		ClientRules:         true,
 		RequestTimeout:      p.cfg.Timeouts.Download,
 		Verifier:            rec,

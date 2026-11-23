@@ -1793,6 +1793,7 @@ func (s *Scanner) buildPublication(ctx context.Context, msg *fibretypes.MsgPayFo
 		SettlementTxHash:        txHash,
 		SettlementTxIndex:       txIndex,
 		SettlementTxCode:        code,
+		SettlementAppVersion:    settledUnder(blk.AppVersion),
 		Signer:                  msg.Signer,
 		ValidatorSignatureCount: len(msg.ValidatorSignatures),
 		Promise:                 fields,

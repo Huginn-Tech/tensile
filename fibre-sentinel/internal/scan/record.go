@@ -16,6 +16,27 @@ import (
 //	counters and ValidatorAssignment gained Attested.
 const SchemaVersion = 2
 
+// PlaintextAppVersion is the app version from which celestia-app's Fibre
+// client connects in plaintext first and never sees the server's certificate
+// (unless the client sets ForceTLS or the server force_tls). A blob settled
+// in a block at or above it is read under that rule: a request whose TLS
+// handshake or certificate fails is made once more in plaintext
+// (probe.Input.PlaintextFallback). A blob settled below it is read over TLS
+// alone, for good. A constant of the record: moving it would rewrite how
+// readings already made are judged.
+const PlaintextAppVersion = 12
+
+// settledUnder is the app version a publication records for its settlement
+// block (Publication.SettlementAppVersion): the block's own from
+// PlaintextAppVersion on, nothing (0, omitted) below it, so a record written
+// below it is byte for byte what it was before the field existed.
+func settledUnder(blockAppVersion uint64) uint64 {
+	if blockAppVersion >= PlaintextAppVersion {
+		return blockAppVersion
+	}
+	return 0
+}
+
 // AttestationSchemaVersion is the first record version whose attestation
 // fields mean anything. Below it the record was written by a scanner that did
 // not verify signatures, so Attested is false for every validator because the
@@ -40,6 +61,12 @@ type Publication struct {
 	SettlementTxHash  string    `json:"settlement_tx_hash"`
 	SettlementTxIndex int       `json:"settlement_tx_index"`
 	SettlementTxCode  uint32    `json:"settlement_tx_code"` // 0 = success
+	// SettlementAppVersion is the app version in the header of the settlement
+	// block, written only from PlaintextAppVersion on. Absent (0) reads as
+	// below it, for good: a record written before the field existed, or by a
+	// block below that version, is read under the earlier rule whenever it is
+	// read. Additive, omitempty.
+	SettlementAppVersion uint64 `json:"settlement_app_version,omitempty"`
 
 	Signer                  string `json:"signer"` // MsgPayForFibre.signer (bech32)
 	ValidatorSignatureCount int    `json:"validator_signature_count"`

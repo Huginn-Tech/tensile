@@ -155,17 +155,24 @@ func tcCount(t *testing.T, db *sql.DB, table string) int {
 	return n
 }
 
-// Migration 31 is the last one, SchemaVersion is its version, and it only
-// adds tables and indexes: no statement writes a row, and there is no check
-// or backfill, so it never counts as a rewrite and the API's day partials
-// are kept across it.
-func TestMigration31IsTheLastAndPureDDL(t *testing.T) {
-	if SchemaVersion != 31 {
-		t.Fatalf("SchemaVersion %d, want 31", SchemaVersion)
+// Migration 31 is the cost lines' and message rows' tables, wherever it
+// stands in the list, and it only adds tables and indexes: no statement
+// writes a row, and there is no check or backfill, so it never counts as a
+// rewrite and the API's day partials are kept across it. (The last
+// migration and SchemaVersion are held by plaintext_internal_test.go.)
+func TestMigration31IsTheTxCostsTablesAndPureDDL(t *testing.T) {
+	found := false
+	for _, m := range migrations {
+		if m.version != 31 {
+			continue
+		}
+		if m.note != txCostsMigration.note || len(m.stmts) != len(txCostsMigration.stmts) {
+			t.Fatalf("migration 31 is %s", m.note)
+		}
+		found = true
 	}
-	last := migrations[len(migrations)-1]
-	if last.version != 31 || last.note != txCostsMigration.note || len(last.stmts) != len(txCostsMigration.stmts) {
-		t.Fatalf("the last migration is %d (%s)", last.version, last.note)
+	if !found {
+		t.Fatal("no migration 31")
 	}
 	writes := regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE|REPLACE|WITH)\b`)
 	create := regexp.MustCompile(`(?i)^\s*CREATE\s+(TABLE|INDEX)\s+IF\s+NOT\s+EXISTS\b`)
@@ -185,7 +192,8 @@ func TestMigration31IsTheLastAndPureDDL(t *testing.T) {
 // On a store at 30 with rows, migration 31 adds its tables and indexes,
 // moves the schema version and nothing else: migration_rewrites and every
 // row are as they were, and failed_tx_msgs stays empty until the
-// collector's fill.
+// collector's fill. (Open takes the store on to SchemaVersion; the
+// migrations after 31 hold the same.)
 func TestMigration31OnAStoreAt30WithRows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "observer.db")
 	old := tcStoreAt30(t, path)
@@ -200,7 +208,7 @@ func TestMigration31OnAStoreAt30WithRows(t *testing.T) {
 	}
 	defer st.Close()
 	var version int
-	if err := st.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil || version != 31 {
+	if err := st.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil || version != SchemaVersion {
 		t.Fatalf("schema %d after the migration: %v", version, err)
 	}
 	if after, _ := st.Meta(MetaMigrationRewrites); after != rewritesBefore || after != "2" {
@@ -224,7 +232,8 @@ func TestMigration31OnAStoreAt30WithRows(t *testing.T) {
 // The way back is the one-row delete: a store whose version-31 row is
 // deleted is at 30 for every opener (the read-only one refuses it), keeps
 // its tables, indexes and rows, and migration 31 runs again over them
-// without error, with a new applied_at.
+// without error, with a new applied_at (and every migration after it, up to
+// SchemaVersion).
 func TestMigration31RunsAgainAfterTheOneRowDelete(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "observer.db")
 	st, err := Open(path)
@@ -256,7 +265,7 @@ func TestMigration31RunsAgainAfterTheOneRowDelete(t *testing.T) {
 	}
 	defer st.Close()
 	var version int
-	if err := st.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil || version != 31 {
+	if err := st.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil || version != SchemaVersion {
 		t.Fatalf("schema %d after the second migration: %v", version, err)
 	}
 	if again := tcApplied31(t, st.db); again == first {

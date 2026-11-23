@@ -1,4 +1,5 @@
 import { type ValidatorDetail, type EndpointCheck, int, ago, whenUTC, dateUTC } from "@/lib/api";
+import { lapsedPlain } from "@/lib/endpoint";
 
 /**
  * What state a validator's Fibre endpoint is in, in plain words, and what the
@@ -12,6 +13,15 @@ import { type ValidatorDetail, type EndpointCheck, int, ago, whenUTC, dateUTC } 
  * host) first, then the newest handshake stage by stage, then the certificate
  * check. It never re-classifies a probe, and it does not repeat the
  * not-served count: the figures carry it.
+ *
+ * From app version 12 celestia-app's Fibre client connects in plaintext first
+ * and never sees the certificate, and a check whose handshake or certificate
+ * failed says whether the endpoint answered that way (plaintext on the
+ * validator, plaintext_ok on the check). The words then say what was seen:
+ * a lapsed certificate beside a plaintext answer is reachable, with what a
+ * client that requires TLS meets; one that is not this validator's, or no
+ * TLS, beside a plaintext answer says both; and a failure with no plaintext
+ * answer says that too. Without the field every text is the one it was.
  *
  * Two rules the copy keeps:
  *
@@ -106,7 +116,7 @@ export function diagnose(v: ValidatorDetail, c: EndpointCheck | undefined, decid
     if (chk && !chk.tls_ok) {
       return {
         tone: "hold", title: "TCP connects, TLS does not",
-        text: `${at}, port ${port} accepted the connection but TLS did not complete${err}.${notFault} Another service may hold the port, or a proxy is not passing TLS through; the Fibre server terminates TLS itself.`,
+        text: `${at}, port ${port} accepted the connection but TLS did not complete${chk.plaintext_ok === false ? " and plaintext was not answered either" : ""}${err}.${notFault} Another service may hold the port, or a proxy is not passing TLS through; the Fibre server terminates TLS itself.`,
         docs: { href: TLS_DOCS, word: "Transport security" },
       };
     }
@@ -116,18 +126,43 @@ export function diagnose(v: ValidatorDetail, c: EndpointCheck | undefined, decid
     };
   }
   const reason = v.identity_reason ? ` (${v.identity_reason})` : "";
+  // what the check's plaintext connection found, from app version 12: answered, silent (tried, no answer), or neither
+  // word when the check opened none
+  const answersPlain = v.plaintext === true, plainSilent = v.plaintext === false;
+  const clock = !!v.identity_reason && CLOCK_REASONS.has(v.identity_reason);
+  const renew = `${clock ? "Fix the server clock, then restart" : "Check the signer connection and the clock, then restart"} the Fibre server for a fresh one.`;
+  const repoint = "Point the Fibre server’s signer at this validator’s key and chain ID, and check the registered host is its server.";
+  if (lapsedPlain(v)) {
+    return {
+      tone: "hold", title: "Reachable; the certificate endorsement has lapsed",
+      text: `${host} answers in plaintext, which is how the default client connects from app version 12. Its certificate endorsement is outside its validity window${reason}, so a client that requires TLS is refused. ${renew}`,
+      docs: { href: TLS_DOCS, word: "Transport security" },
+    };
+  }
+  if (v.identity_status === "no_tls" && answersPlain) {
+    return {
+      tone: "hold", title: "Plaintext answers, TLS does not",
+      text: `${host} answers in plaintext, but no TLS handshake completed, so a client that requires TLS cannot connect and the server’s key was not shown. Something in front of the server may not be passing TLS through.`,
+      docs: { href: TLS_DOCS, word: "Transport security" },
+    };
+  }
   if (v.identity_status === "expired") {
-    const clock = !!v.identity_reason && CLOCK_REASONS.has(v.identity_reason);
     return {
       tone: "hold", title: "The certificate endorsement has lapsed",
-      text: `${host} completes TLS, but its certificate endorsement is outside its validity window${reason}, so publishers will not upload here. ${clock ? "Fix the server clock, then restart" : "Check the signer connection and the clock, then restart"} the Fibre server for a fresh one.`,
+      text: plainSilent
+        ? `${host} completes TLS, but its certificate endorsement is outside its validity window${reason}, and it did not answer in plaintext, so clients cannot connect. ${renew}`
+        : `${host} completes TLS, but its certificate endorsement is outside its validity window${reason}, so publishers will not upload here. ${renew}`,
       docs: { href: TLS_DOCS, word: "Transport security" },
     };
   }
   if (v.identity_status === "mismatch") {
     return {
       tone: "hold", title: "The certificate is not this validator’s",
-      text: `${host} completes TLS, but its certificate is not endorsed by this validator’s consensus key${reason}, so publishers will not upload here. Point the Fibre server’s signer at this validator’s key and chain ID, and check the registered host is its server.`,
+      text: answersPlain
+        ? `${host} answers in plaintext, but its TLS certificate is not endorsed by this validator’s consensus key${reason}, so a client that requires TLS is refused. ${repoint}`
+        : plainSilent
+          ? `${host} completes TLS, but its certificate is not endorsed by this validator’s consensus key${reason}, and it did not answer in plaintext, so clients cannot connect. ${repoint}`
+          : `${host} completes TLS, but its certificate is not endorsed by this validator’s consensus key${reason}, so publishers will not upload here. ${repoint}`,
       docs: { href: TLS_DOCS, word: "Transport security" },
     };
   }

@@ -902,6 +902,58 @@ migration 31 again over them (a new `applied_at`), reads `tx_costs.jsonl`
 again from its start, and its first pass fills the message rows of the
 failures stored meanwhile by itself: no step to remember.
 
+**Schema 32** (the plaintext answer of app version 12). From that version
+celestia-app's Fibre client connects in plaintext first, so a request whose
+TLS handshake or certificate failed opens one plaintext connection to the
+same address, and the store keeps whether it answered (`plaintext_ok` on
+`probes` and `reachability`; `docs/SYSTEM.md`, section 4). There is nothing
+to configure: no flag, no environment variable, no unit change. Below app
+version 12 the build opens no extra connection and writes and publishes
+what the build before it did, so it can go in at any time before the
+upgrade height, and it must be live before that height: a blob settled at
+version 12 while the older prober runs is read under the older rule, and
+its rows stay as they were recorded.
+
+Migration 32 is two `ADD COLUMN` statements, nullable, with no backfill and
+no row rewritten (`meta.migration_rewrites` does not move). It does move
+the schema version, so:
+
+- the whole `bin/` set goes in together, and the collector is restarted
+  before the API. The API opens the store read-only and refuses a schema
+  version that is not its own, in either direction: the new API waits for
+  the collector's migration, and the old API stops answering once the
+  collector has migrated;
+- the endorsement ledger, which is keyed on the schema version, is built
+  again once, as for schema 30 and 31;
+- the day partials are derived again once. Their definition names the two
+  tables and the statements that now read the column, so the first API
+  start after the migration reads every sealed day from the rows again, to
+  the same figures. It is that start's one heavy job: keep it clear of the
+  export, the backup, the archive run and the hosting refresh, and run no
+  other heavy job on the observer's disk until the API has caught up.
+
+The order: stop the archive timer; install every binary; restart the
+scanner, the prober and the heartbeat (all three changed); restart the
+collector and wait until `SELECT MAX(version) FROM schema_migrations` reads
+32; then seed, warm up and switch the API as below, and start the archive
+timer again. The site is built and copied in place last (section 5).
+
+**Going back past schema 32.** The older build never reads the two columns,
+so the way back is the version row alone, with the collector and the API
+stopped and the previous `bin/` set installed:
+
+```sh
+DB=/var/lib/fibre-observer/mocha/observer.db
+sudo -u fibre-observer sqlite3 -bail "$DB" ".timeout 5000" "DELETE FROM schema_migrations WHERE version > 31;"
+sudo -u fibre-observer sqlite3 "$DB" ".timeout 5000" "SELECT MAX(version) FROM schema_migrations;"
+```
+
+which must print `31`. The columns stay, unread, with what they hold; a
+later upgrade runs migration 32 again over them. The older API derives its
+day partials again once, and reads an endpoint check by the earlier rule: one
+answered in plaintext counts there as the handshake or the certificate that
+failed. A reading's row keeps the outcome and class it was recorded with.
+
 **Once anything is retired.** A collector that reads a retired range
 ("Retiring local copies" below) reads it from the exports; one from before
 retirement does not know the `retired` record, opens the segment's file

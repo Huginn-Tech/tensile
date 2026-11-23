@@ -43,28 +43,34 @@ type ReadinessResult struct {
 	Error string `json:"error,omitempty"`
 }
 
-// askReadiness asks the endpoint behind tc whether it is ready to take
+// askReadiness asks the endpoint behind conn whether it is ready to take
 // uploads: the standard gRPC health Check for the server as a whole (service
 // ""), which celestia-app's Fibre server answers from v10.5 on. It rides the
-// connection whose certificate the probe just verified, so the answer is the
-// validator's own and costs its server no second connection, and the
-// connection is closed on return: a server allows few, 16 per source address
-// from celestia-app v12 with the rest closed at once (16 in all before), and
-// the prober's readings come from the same address (they hold at most 12 to
-// one server: endpoints.go). Check alone is asked; the server does not
-// implement Watch.
-func askReadiness(ctx context.Context, vantage string, tc *tls.Conn, timeout time.Duration) *ReadinessResult {
+// connection whose certificate the probe just verified (creds:
+// establishedCreds), so the answer is the validator's own and costs its
+// server no second connection, and the connection is closed on return: a
+// server allows few, 16 per source address from celestia-app v12 with the
+// rest closed at once (16 in all before), and the prober's readings come
+// from the same address (they hold at most 12 to one server: endpoints.go).
+// Check alone is asked; the server does not implement Watch.
+//
+// From PlaintextAppVersion the question also rides the plaintext connection
+// that answered after the handshake or the certificate failed (creds:
+// plainCreds), whose server reports on its own key: no certificate was
+// verified on that connection, so the answer is that server's, recorded
+// beside the certificate the first connection showed.
+func askReadiness(ctx context.Context, vantage string, conn net.Conn, creds credentials.TransportCredentials, timeout time.Duration) *ReadinessResult {
 	r := &ReadinessResult{}
 	t0 := time.Now()
-	// grpc closes tc once it owns it; until then, and on every early
+	// grpc closes conn once it owns it; until then, and on every early
 	// return, it is this function's to close.
-	defer tc.Close()
+	defer conn.Close()
 
 	hctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cc, err := grpc.NewClient("passthrough:///"+tc.RemoteAddr().String(),
-		grpc.WithTransportCredentials(establishedCreds{tc: tc}),
-		grpc.WithContextDialer(handOff(tc)),
+	cc, err := grpc.NewClient("passthrough:///"+conn.RemoteAddr().String(),
+		grpc.WithTransportCredentials(creds),
+		grpc.WithContextDialer(handOff(conn)),
 		grpc.WithMaxHeaderListSize(maxHeaderListSize),
 		grpc.WithUserAgent(userAgent),
 		// as for the download (downloadAndVerify): the question goes to the

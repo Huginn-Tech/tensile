@@ -72,6 +72,12 @@ import (
 // reads it; the API uses it to mark a broken obligation provisional while
 // even its oldest fault is younger than verdict.FaultSettling (see
 // observer/api/provisional.go). Sums ignore it, so the rollup is unchanged.
+//
+// reached counts the requests that got a session with the endpoint: TLS
+// came up, or, for a blob settled from app version 12, the request's
+// plaintext connection answered (plaintext_ok, NULL on every row that opened
+// none, so a row without it counts as it did). It only splits the
+// obligations that count neither way (ObligationSums).
 
 var ObligationBuckets = `SELECT validator_address, promise_hash,
 			SUM(cls = 'FAULT')                AS faults,
@@ -80,14 +86,14 @@ var ObligationBuckets = `SELECT validator_address, promise_hash,
 			SUM(cls = 'HEALTHY' AND (schedule_label IN ` + EndLabelsSQL + ` OR julianday(scheduled_at) >=
 			    julianday(must_serve_until) - (julianday(must_serve_until) - julianday(settlement_time)) / 4.0)) AS late_healthy,
 			SUM(cls NOT IN ('NOT_PROBED','PROBE_ERROR'))                AS attempted,
-			SUM(cls NOT IN ('NOT_PROBED','PROBE_ERROR') AND tls_ok = 1) AS reached,
+			SUM(cls NOT IN ('NOT_PROBED','PROBE_ERROR') AND (tls_ok = 1 OR COALESCE(plaintext_ok,0) = 1)) AS reached,
 			COALESCE(MAX(CASE WHEN rn = 1 THEN cls END), '')            AS last_cls,
 			MAX(must_serve_until > ?)                                   AS pending,
 			MIN(CASE WHEN cls = 'FAULT' THEN started_at END)            AS first_fault
 		FROM (
 			SELECT pr.validator_address, pr.promise_hash,
 			       ` + CountedClass("pr") + ` AS cls,
-			       pr.tls_ok, pr.must_serve_until, pr.started_at,
+			       pr.tls_ok, pr.plaintext_ok, pr.must_serve_until, pr.started_at,
 			       pr.scheduled_at, pr.schedule_label, pb.settlement_time,
 			       ROW_NUMBER() OVER (PARTITION BY pr.validator_address, pr.promise_hash
 			                          ORDER BY (pr.classification IN ('NOT_PROBED','PROBE_ERROR')), pr.scheduled_at DESC, pr.started_at DESC) AS rn
@@ -749,6 +755,14 @@ func rollDay(ctx context.Context, db *sql.DB, d, now time.Time, vantage string) 
 	if vantage != "" {
 		vq, vargs = " AND +vantage = ?", append(vargs, vantage)
 	}
+	// beats_up and identity_up stay the TLS and certificate counts they
+	// were: probe_daily has no column for a check that was answered in
+	// plaintext (reachability.plaintext_ok, app version 12), which the API's
+	// reachability_window counts as reached (api.valBeatsSQL). The rolled
+	// tables are read only for days below meta raw_from, which no build
+	// sets since the rows are kept for good, so nothing published reads
+	// these two for a day that has such a check. A prune brought back needs
+	// that column first.
 	rows, err = tx.QueryContext(ctx, `SELECT validator_address, COUNT(*),
 			COALESCE(SUM(CASE WHEN tcp_ok = 1 AND tls_ok = 1 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN tcp_ok = 1 AND tls_ok = 1 AND identity_ok = 1 THEN 1 ELSE 0 END), 0)
