@@ -9,7 +9,7 @@ const stop = new AbortController();
 const siteTheme = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
 shadow.host.dataset.theme = siteTheme();
 shadow.querySelector("#page").innerHTML = `<main class="page">
-<div class="bar"><h1>Analytics</h1><nav class="jump seg" aria-label="On this page"><i></i><button type="button" data-to="cost">What a blob costs</button><button type="button" data-to="publishers">Publishers</button><button type="button" data-to="hosting">Hosting</button></nav><div class="ctl"><span class="upd"><span class="dt"></span></span><span class="ctl-l"><span class="dt">Period</span></span><div class="seg" id="seg-win" role="group" aria-label="Period for usage, cost and publishers"></div><span class="hold"></span></div></div>
+<div class="bar"><h1>Analytics</h1><nav class="jump seg" aria-label="On this page"><i></i><button type="button" data-to="cost">Blob cost</button><button type="button" data-to="publishers">Publishers</button><button type="button" data-to="hosting">Hosting</button></nav><div class="ctl"><span class="upd"><span class="dt"></span></span><span class="ctl-l"><span class="dt">Period</span></span><div class="seg" id="seg-win" role="group" aria-label="Period for usage, cost and publishers"></div><span class="hold"></span></div></div>
 
 <section class="sec" id="top" aria-label="Usage">
     <p class="upd"><span class="dt"></span></p>
@@ -42,8 +42,8 @@ shadow.querySelector("#page").innerHTML = `<main class="page">
     </div>
   </section>
 
-<section class="sec" id="cost" aria-label="What a blob costs">
-    <div class="sec-h"><h2>What a blob costs</h2></div>
+<section class="sec" id="cost" aria-label="Blob cost">
+    <div class="sec-h"><h2>Blob cost</h2></div>
     <article class="card">
       <p class="fig" data-f="head"></p>
       <svg class="plot" role="img" tabindex="0"></svg>
