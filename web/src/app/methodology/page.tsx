@@ -362,7 +362,7 @@ export default function Methodology() {
             <p className="ref-lead">The <a href="/analytics/">Analytics</a> page is read from the API every quarter hour into one file; its foot says when. The period moves usage, cost and publishers; hosting is the validator set as it stands.</p>
             <dl className="ref-terms">
               <Term id="a-data" term="Data settled">The size paid for, summed over the period&rsquo;s settlements: a blob settled twice counts twice.</Term>
-              <Term id="a-rate" term="TIA per MiB">Fees paid divided by data over the period, an average weighted by data. What each size pays is under What a blob costs, by the <a href="#fees">fee formula</a> at the current parameters.</Term>
+              <Term id="a-rate" term="TIA per MiB">Fees paid divided by data over the period, an average weighted by data. What each size pays is under Blob cost, by the <a href="#fees">fee formula</a> at the current parameters.</Term>
               <Term id="a-escrow" term="Escrow used">Since launch, whatever the period: the fees and timeouts charged, of all TIA deposited into escrow. The rest is unspent or withdrawn.</Term>
               <Term id="a-days" term="Active days">Days in the period with a settlement; over 24 hours, hours.</Term>
               <Term id="a-new" term="New publishers">Accounts whose first settlement falls in the period.</Term>
