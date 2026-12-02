@@ -713,8 +713,9 @@ func addRolledObligations(o *obligationStats, r rollup.Obligations) {
 // as a missing one. Probe rows, heartbeats, payments, reconstructability and
 // the endpoint census are all bounded by the pin. What is not is the chain
 // state the store keeps only currently: a validator's jailed flag, its bond
-// status and the host it advertises today.
-const AsOfNote = "rows started after as_of are left out, and so are the verdicts drawn from them; a validator's jailed flag, bond_status and current host are as of now, not as_of"
+// status, its voting power (the staking module's) and the host it
+// advertises today.
+const AsOfNote = "rows started after as_of are left out, and so are the verdicts drawn from them; a validator's jailed flag, bond_status, voting_power and current host are as of now, not as_of"
 
 var windows = map[string]time.Duration{"24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour, "all": 0}
 
@@ -2442,7 +2443,7 @@ type validatorRow struct {
 	// a jailed validator depend on whether the prober had restarted since.
 	LastHost         string  `json:"last_host,omitempty"`
 	EndpointClosedAt *string `json:"endpoint_closed_at,omitempty"`
-	VotingPower      int64   `json:"voting_power"` // from the latest assignment seen
+	VotingPower      int64   `json:"voting_power"` // the staking module's; the latest assignment's only where it gives none
 	LastSeenAt       *string `json:"last_seen_at"`
 	// LastServedAt is the start of the newest reading in the window whose
 	// rows came back verified (HEALTHY); null when none did.
@@ -2554,8 +2555,9 @@ type validatorRow struct {
 	// appears in proves it stored that blob: true, false (assigned but
 	// unproven) or null (recorded before the observer verified signatures).
 	AttestedLast *bool `json:"attested_last"`
-	// AssignmentHeight is the settlement height the voting power, row count
-	// and attestation above were read at. It is the newest publication this
+	// AssignmentHeight is the settlement height the row count and attestation
+	// above were read at (voting power is the staking module's, and comes
+	// from here only where that gives none). It is the newest publication this
 	// validator appears in, which is not necessarily the newest publication:
 	// a validator that has left the set keeps the figures from when it was
 	// last assigned, and this says when that was.
@@ -2732,8 +2734,10 @@ func (s *Server) validatorRows(ctx context.Context, win Window, only string) ([]
 	if err := crows.Err(); err != nil {
 		return nil, err
 	}
-	// Voting power and row count come from the newest publication each
-	// validator actually appears in, not from the newest publication overall.
+	// Row count and attestation come from the newest publication each
+	// validator actually appears in, not from the newest publication overall;
+	// voting power too, but the staking module's replaces it below wherever
+	// there is one.
 	// Reading them from the latest publication alone rendered a validator
 	// that had left the set as zero power with zero rows beside its fault
 	// count, and the table sorts faults to the top: the row that looked worst
@@ -3079,14 +3083,16 @@ func (s *Server) validatorRows(ctx context.Context, win Window, only string) ([]
 			v.AvatarURL = "/v1/avatars/" + strings.ToUpper(identity)
 		}
 		v.Jailed, v.BondStatus = jailed == 1, status
-		// Voting power from the staking module, only where no assignment has
-		// given one. After activation the assignment's figure wins: it is the
-		// power the shard split was actually computed from, at a height this
-		// row publishes, rather than the power right now.
-		if v.VotingPower == 0 {
-			if n, err := strconv.ParseInt(tokens, 10, 64); err == nil {
-				v.VotingPower = n / 1_000_000
-			}
+		// Voting power is the staking module's, as of the collector's last
+		// poll: the figure explorers show, and the one the next blob's shard
+		// split will be computed from. The latest assignment's power stays
+		// only where the staking module gives none. It used to win after
+		// activation, but it is the power at that blob's height, and with
+		// weeks between blobs the list showed stake from weeks ago. Each
+		// blob keeps the power its own split was computed from, on its
+		// assignments.
+		if n, err := strconv.ParseInt(tokens, 10, 64); err == nil {
+			v.VotingPower = n / 1_000_000
 		}
 	}
 	irows.Close()
