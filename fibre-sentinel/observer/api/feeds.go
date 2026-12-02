@@ -454,24 +454,27 @@ func feedName(moniker, hexAddr, operator string) string {
 	return hexAddr[:12] + "…"
 }
 
-// validatorFeed builds one validator's feed. status is 404 when nothing
-// about the address is on record at all.
+// validatorFeed builds one validator's feed. status is 404 when
+// validatorKnown is false: the check the validator's page and its /status
+// refuse an address by before anything else, so an address they refuse has
+// no feed either. It used to count any identity row, whatever its status
+// and whether the staking module still lists it, and any host registration,
+// so an unbonded validator with nothing measured, or an older consensus
+// key with only its registrations, had a feed and no page.
 func (s *Server) validatorFeed(ctx context.Context, addr, authority string, now time.Time) (*feed.Feed, int, error) {
 	db := s.st.DB()
 	bech, _ := consBech(addr)
-	var moniker string
-	var known int
-	if err := db.QueryRowContext(ctx, `SELECT
-			COALESCE((SELECT moniker FROM validator_identities WHERE cons_address = ?), ''),
-			(SELECT COUNT(*) FROM validator_identities WHERE cons_address = ?)
-			+ (SELECT COUNT(*) FROM endpoints WHERE validator_cons_address = ?)
-			+ (SELECT COUNT(*) FROM (SELECT 1 FROM reachability WHERE validator_address = ? LIMIT 1))
-			+ (SELECT COUNT(*) FROM host_events WHERE cons_address = ?)`,
-		addr, addr, bech, addr, addr).Scan(&moniker, &known); err != nil {
+	known, err := s.validatorKnown(ctx, addr)
+	if err != nil {
 		return nil, 0, err
 	}
-	if known == 0 {
+	if !known {
 		return nil, http.StatusNotFound, nil
+	}
+	var moniker string
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT moniker FROM validator_identities WHERE cons_address = ?), '')`,
+		addr).Scan(&moniker); err != nil {
+		return nil, 0, err
 	}
 	// The operator address from operatorAddrs, so an older consensus key of
 	// an operator that holds a newer one links its own page by the consensus

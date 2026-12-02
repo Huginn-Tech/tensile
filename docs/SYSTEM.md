@@ -861,7 +861,8 @@ table's newest `updated_at` is one the module no longer lists (that older
 key, or a validator removed once fully unbonded): the API reads it as
 `BOND_STATUS_UNBONDED`, not jailed, with `voting_power` 0, whatever its
 last listing said, and gives it a row only where something was measured
-of it. Every route that takes a validator takes
+of it. A validator's page, its `/status` and its feed refuse an address
+by one check (`validatorKnown`). Every route that takes a validator takes
 any of its spellings: the consensus address in hex or `celestiavalcons1…`,
 the operator address, or the operator's account address (`resolveAddr`).
 The feeds link each validator's page by its operator address too, falling

@@ -144,3 +144,82 @@ func TestAnIdentityTheStakingModuleNoLongerListsIsNotBonded(t *testing.T) {
 		}
 	}
 }
+
+// A validator's feed refuses an address by the rule its page and its
+// /status refuse it by (validatorKnown), so the three answer alike. The feed
+// used to look for anything at all on record: any identity row, whatever its
+// status and whether the latest poll still listed it, and any host
+// registration. An older consensus key with only its registrations, and an
+// unbonded validator with nothing measured, had a feed and no page; a key
+// with nothing but an assignment had a page and no feed.
+func TestAValidatorFeedAnswersLikeItsPage(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "observer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	now := time.Now().UTC().Truncate(time.Second)
+	poll1, poll2 := now.Add(-2*time.Hour), now.Add(-time.Minute)
+	// older is the key of opO the first poll listed and the second no longer
+	// does, newer the key it was created again under; unbonded is listed by
+	// the latest poll as unbonded; assigned and registered are in no poll.
+	older, newer, unbonded := strings.Repeat("e1", 20), strings.Repeat("e2", 20), strings.Repeat("e3", 20)
+	assigned, registered := strings.Repeat("e4", 20), strings.Repeat("e5", 20)
+	opO, opU := valoperOf(t, 0xea), valoperOf(t, 0xeb)
+
+	// Each poll stamps every row it writes with its own updated_at, given
+	// here, so the second poll is the table's newest and older is not in it.
+	if _, err := st.UpsertValidatorIdentities([]scan.ValidatorIdentity{
+		{ConsAddressHex: older, OperatorAddress: opO, Moniker: "omega", Tokens: "200000000", Status: "BOND_STATUS_BONDED"},
+	}, poll1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertValidatorIdentities([]scan.ValidatorIdentity{
+		{ConsAddressHex: newer, OperatorAddress: opO, Moniker: "omega", Tokens: "250000000", Status: "BOND_STATUS_BONDED"},
+		{ConsAddressHex: unbonded, OperatorAddress: opU, Moniker: "upsilon", Tokens: "1000000", Status: "BOND_STATUS_UNBONDED"},
+	}, poll2); err != nil {
+		t.Fatal(err)
+	}
+	// The older key registered a Fibre host on chain (set_fibre_provider_info)
+	// while it was listed, and so did a key no poll has listed; neither has
+	// anything measured.
+	for i, addr := range []string{older, registered} {
+		if _, err := st.ReplayHostEvent(scan.HostEvent{
+			HostEntry: scan.HostEntry{FromHeight: int64(280 + i), FromTxIndex: 1, ConsAddress: addr, Host: addr[:8] + ".example:7980", Source: scan.HostFromEvent},
+			Time:      now.Add(-90 * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// assigned was assigned rows of a blob and never read on it: no probe,
+	// no heartbeat, no identity.
+	created, msu := now.Add(-3*time.Hour), now.Add(-30*time.Minute)
+	insertReading(t, st, "feedpage1", created, msu, 2, probe.EndReadLabel, msu.Add(-10*time.Minute), []endVal{
+		{addr: assigned, rows: 2, unasked: true},
+	})
+	// A server of its own: its feeds are cached under its own feedID, so
+	// none built by another test is served here, and none of these is
+	// served to another.
+	ts := httptestServer(t, st)
+
+	for _, c := range []struct {
+		addr, what string
+		want       int
+	}{
+		{older, "an older key with only its registrations", 404},
+		{registered, "a key no poll listed with only its registration", 404},
+		{unbonded, "an unbonded validator with nothing measured", 404},
+		{assigned, "a key with nothing but an assignment", 200},
+		{newer, "a bonded validator", 200},
+	} {
+		for _, path := range []string{
+			"/v1/validators/" + c.addr,
+			"/v1/validators/" + c.addr + "/status?window=all",
+			"/v1/validators/" + c.addr + "/feed.atom",
+		} {
+			if code := get(t, ts, path, nil); code != c.want {
+				t.Errorf("%s (%s): %d, want %d like its page", path, c.what, code, c.want)
+			}
+		}
+	}
+}
