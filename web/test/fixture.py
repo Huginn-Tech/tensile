@@ -199,7 +199,7 @@ for v in vals:
         VALUES (?,?,?,?,?,?,?,?,?,?)""",
         (v["cons"], v["operator"], v["moniker"], v["identity"],
          f"https://{v['moniker'].split()[0].lower().strip('.')}.example",
-         v["power"], 1 if v["jailed"] else 0,
+         str(v["power"] * 1_000_000), 1 if v["jailed"] else 0,
          "BOND_STATUS_BONDED", ts(NOW - timedelta(days=30)), ts(NOW)))
     if BEHAVIOUR[v["i"]] == "jailed":
         # Jailing drops the provider from the bonded list while the chain

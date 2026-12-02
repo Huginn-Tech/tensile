@@ -53,7 +53,7 @@ func (s *Server) attachHosting(ctx context.Context, rows []validatorRow, win Win
 }
 
 // hostingResponse is /v1/hosting. Its stake is the validator list's
-// voting_power (the latest assignment's, else the staking module's), over
+// voting_power (the staking module's, else the latest assignment's), over
 // the validators with an open Fibre endpoint. Every figure is as resolved
 // from this vantage (hosting.Caveat): GeoDNS, proxies, tunnels and anycast
 // can hide where a host really runs, and a country from a geolocation

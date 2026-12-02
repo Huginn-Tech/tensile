@@ -742,7 +742,7 @@ function Page() {
             <span className="vd-lbl">Rows per blob</span>
             <span className="vd-fv"><b>{rowsPerBlob ? int(rowsPerBlob) : "—"}</b></span>
           </div>
-          <div className="vd-ocf" title={bonded ? "Its stake as the chain records it now, the figure the Validators list sorts by." : "Its voting power at its last assignment, before it left the bonded set."}>
+          <div className="vd-ocf" title={bonded ? "Its stake as the chain records it now, the figure the Validators list sorts by." : "Its stake as the chain records it now. It counts again once the validator is back in the bonded set."}>
             <span className="vd-lbl">Voting power</span>
             <span className="vd-fv"><b>{int(v.voting_power)}</b>{bondWord && <em>· {bondWord}</em>}</span>
           </div>
