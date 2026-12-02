@@ -139,7 +139,7 @@ export type Network = {
   registered_endpoints: number;
   /** a census of the endpoints as of their newest evidence */
   reachability: Rate;
-  /** every heartbeat in the window that completed TLS, over every one sent */
+  /** every heartbeat in the window that completed TLS with the validator's endorsed certificate (or was reached so again within a minute), over every one sent */
   reachability_window: Rate;
   /** one per (validator, blob) endorsed, judged on the validator's own answers at the blob's reading; the headline */
   obligations: Obligations;

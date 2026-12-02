@@ -603,7 +603,7 @@ const EX_PUBKEY = `{
 }`;
 
 const EX_META = `{
-  "methodology_version": "2026-10-20",
+  "methodology_version": "2026-12-02",
   "chain_id": "mocha-5",
   "vantages": [
     {"name": "de-1", "newest_at": "2026-10-08T11:38:34.687949213Z", "primary": false},
@@ -871,7 +871,7 @@ export const GROUPS: Group[] = [
         id: "network",
         path: "/v1/network",
         summary: "Network service rate, availability and endpoint reachability.",
-        desc: "`reachability` is the registered endpoints that answered their latest check, now; `reachability_window` is every endpoint check in the selected period that answered with the validator's own certificate. `exclude` recomputes the figures without the named validators (availability still counts every validator), and `provisional_faults`, when present, counts the `broken` obligations that rest only on not-served readings under 30 minutes old, which can still be withdrawn.",
+        desc: "`reachability` is the registered endpoints that answered their latest check, now; `reachability_window` is every endpoint check in the selected period that answered with the validator's own certificate, a failed check counting as answered when the same location reached the endpoint again within a minute, on the same UTC day. `exclude` recomputes the figures without the named validators (availability still counts every validator), and `provisional_faults`, when present, counts the `broken` obligations that rest only on not-served readings under 30 minutes old, which can still be withdrawn.",
         params: [
           windowParam, asOf,
           { name: "exclude", in: "query", type: "string", desc: "Up to 8 validators in any address form, comma-separated or repeated." },

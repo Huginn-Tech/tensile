@@ -20,6 +20,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/plsgiveup/fibre/fibre-sentinel/internal/probe"
@@ -258,6 +259,70 @@ func CountedClass(alias string) string {
 		` ELSE ` + nc + ` END)`
 }
 
+// BeatRetried is 1 when the heartbeat row under alias (FROM reachability
+// <alias>) was reached again by the same vantage, on the same host, after it
+// and at most a minute later (BeatRetryWithin), on the same UTC day, by a row
+// started no later than end: a row that completed TCP and TLS with a
+// certificate the validator's consensus key endorsed and is not the
+// observer's own fault (PROBE_ERROR). end is the SQL of the span's last start,
+// the window's end or the day's, so that a span's figure depends only on rows
+// started in it: a window pinned with as_of leaves out a retry that came
+// after the pin (AsOfNote), and a day's partial is the same as that day read
+// raw. Every figure over heartbeats asks it of a row that fell short of being
+// reached (callers put it in a later WHEN of the same CASE, so the subquery
+// is run for the failed rows only) and counts that row as reached when it is
+// 1.
+//
+// Why: the heartbeat (cmd/observer-heartbeat, fresh) tries an endpoint that
+// was down at its last check again every half minute, writes only the try
+// that reaches it, and leaves the endpoint out of the next round. The
+// denominator already holds that try as the round's row for the endpoint,
+// so counting the failed check as reached puts no extra weight on anyone;
+// what it takes out is a passing failure on this observer's path, seen to be
+// one seconds later on the same path. A blob reading has the same allowance:
+// a validator is asked again, twice, 90 s apart, before an answer that did
+// not serve counts. Another vantage's rows never forgive a row (they are a
+// different path, and their checks are not made at the same moments), and a
+// real outage stays counted, because nothing reaches the endpoint within the
+// minute.
+//
+// The same day: a retry just after midnight is the next day's row, and a
+// day's figure may not depend on the next day's rows (a day partial is
+// sealed, and dropped by a late row, by its own day only). The bound is
+// computed on the outer row's side, so that the inner statement is one seek
+// of reachability_validator_time over at most a minute; the unary plus
+// keeps reachability_vantage and the partial reachability_latest_answer off
+// the plan. The minute is added to the whole seconds and the outer row's own
+// fraction put back on, as SQLite keeps only milliseconds: the bound is exact
+// to the nanosecond in store.TimeLayout. A start of another shape that is no
+// time makes the bound NULL, and that row is never forgiven.
+func BeatRetried(alias, end string) string {
+	if alias == "" {
+		panic("rollup.BeatRetried needs the row's alias")
+	}
+	p := alias + "."
+	return `EXISTS (SELECT 1 FROM reachability rt
+			WHERE rt.validator_address = ` + p + `validator_address
+			  AND rt.started_at > ` + p + `started_at
+			  AND rt.started_at <= ` + BeatRetryBound(p+"started_at", end) + `
+			  AND +rt.vantage = ` + p + `vantage AND +rt.validator_host = ` + p + `validator_host
+			  AND +rt.outcome <> 'PROBE_ERROR' AND rt.tcp_ok = 1 AND rt.tls_ok = 1 AND rt.identity_ok = 1)`
+}
+
+// BeatRetryBound is the last start a row that forgives a heartbeat started
+// at col may have (BeatRetried): a minute after it, the end of its UTC day
+// or end, whichever comes first, in store.TimeLayout.
+func BeatRetryBound(col, end string) string {
+	return `MIN(strftime('%Y-%m-%dT%H:%M:%S', substr(` + col + `, 1, 19), '+` + strconv.Itoa(int(BeatRetryWithin/time.Second)) + ` seconds') || substr(` + col + `, 20),
+				substr(` + col + `, 1, 10) || 'T23:59:59.999999999Z', ` + end + `)`
+}
+
+// BeatRetryWithin is how soon after a failed heartbeat a try that reaches
+// the endpoint counts it as reached (BeatRetried). The heartbeat tries a
+// down endpoint again every half minute (-new-every), so a minute holds the
+// first try after the round that failed.
+const BeatRetryWithin = time.Minute
+
 // EndLabelsSQL is probe.EndOfWindowLabel as a SQL IN list: the labels of
 // the one reading of a blob near the end of its window.
 const EndLabelsSQL = `('` + probe.EndReadLabel + `','` + probe.FullReadLabel + `','` + probe.EnoughReadLabel + `')`
@@ -394,7 +459,8 @@ type Config struct {
 	// Vantage, when set, is the observer's own: the heartbeat counts rolled
 	// into probe_daily are its rows only, as every live reachability figure
 	// is. Other vantages' copied heartbeats are kept but never counted.
-	// Empty counts every row.
+	// Empty counts every row. Either way a failed heartbeat counts as reached
+	// only by a retry from its own vantage (BeatRetried).
 	Vantage string
 }
 
@@ -745,14 +811,18 @@ func rollDay(ctx context.Context, db *sql.DB, d, now time.Time, vantage string) 
 		get(a).classes[c] = n
 	}
 	rows.Close()
+	// The heartbeats count as the API's do (valBeatsSQL): a failed one that
+	// its own vantage reached again within a minute, on this day, counts as
+	// reached (BeatRetried).
 	vq, vargs := "", []any{lo, hi}
 	if vantage != "" {
-		vq, vargs = " AND +vantage = ?", append(vargs, vantage)
+		vq, vargs = " AND +q.vantage = ?3", append(vargs, vantage)
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT validator_address, COUNT(*),
-			COALESCE(SUM(CASE WHEN tcp_ok = 1 AND tls_ok = 1 THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN tcp_ok = 1 AND tls_ok = 1 AND identity_ok = 1 THEN 1 ELSE 0 END), 0)
-		FROM reachability WHERE started_at >= ? AND started_at <= ? AND outcome <> 'PROBE_ERROR'`+vq+` GROUP BY validator_address`, vargs...)
+	retried := BeatRetried("q", "?2")
+	rows, err = tx.QueryContext(ctx, `SELECT q.validator_address, COUNT(*),
+			COALESCE(SUM(CASE WHEN q.tcp_ok = 1 AND q.tls_ok = 1 THEN 1 WHEN `+retried+` THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN q.tcp_ok = 1 AND q.tls_ok = 1 AND q.identity_ok = 1 THEN 1 WHEN `+retried+` THEN 1 ELSE 0 END), 0)
+		FROM reachability q WHERE q.started_at >= ?1 AND q.started_at <= ?2 AND q.outcome <> 'PROBE_ERROR'`+vq+` GROUP BY q.validator_address`, vargs...)
 	if err != nil {
 		return 0, err
 	}
@@ -804,8 +874,9 @@ type RolledProbes struct {
 	Classes        map[string]int64
 	Beats, BeatsUp int64
 	// IdentityUp is how many of BeatsUp presented a certificate endorsed by
-	// the validator's consensus key: the numerator of identity_rate_window,
-	// whose denominator is BeatsUp itself.
+	// the validator's consensus key, or were reached so again within a minute
+	// (BeatRetried): the numerator of identity_rate_window, whose denominator
+	// is BeatsUp itself.
 	IdentityUp int64
 }
 

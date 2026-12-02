@@ -1107,7 +1107,8 @@ func (a *rowAcc) fill(v *validatorRow) {
 		}
 	}
 	if a.beats > 0 {
-		// reached: TLS completed with a certificate its consensus key endorsed
+		// reached: TLS completed with a certificate its consensus key
+		// endorsed, at the check or within a minute of it (valBeatsSQL)
 		v.Reachability = rate(a.identUp, a.beats)
 		v.IdentityValid = rate(a.identUp, a.up)
 		if a.lastDown != "" {
