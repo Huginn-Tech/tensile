@@ -107,8 +107,28 @@ func (s *Server) resolveAddr(ctx context.Context, raw string) (string, error) {
 // operator address. The collector refreshes updated_at on every validator
 // the staking set lists at each poll, so the newest row is the one the chain
 // names now; the consensus address only settles a tie, which one poll
-// cannot produce.
+// cannot produce. The older row is not listed at all any more, and reads as
+// unbonded with no stake (latestIdentityPoll).
 const currentIdentity = "updated_at DESC, cons_address DESC"
+
+// latestIdentityPoll is the collector's newest poll of the staking module
+// that stored identities, as a scalar subquery to compare a row's
+// updated_at with. The collector reads every validator the module knows,
+// bonded or not, all pages or none, and upserts them in one transaction
+// under one updated_at (store.UpsertValidatorIdentities), so the rows that
+// carry this time are the ones the module lists now. A row with an older
+// updated_at is one it no longer lists: a validator removed from x/staking
+// once it unbonded fully with no delegations left, or the older consensus
+// key of an operator created again under a new one. Such a row keeps the
+// status, jailed flag and tokens of its last listing, which are not the
+// chain's word now, so every read that decides bonded-ness or stake from
+// the table compares updated_at with this; name and picture lookups do not.
+//
+// It is the newest updated_at rather than the identities_polled_at meta:
+// a poll that stores no rows (every consensus key unparseable) still sets
+// the meta, and would make every row look unlisted. Being uncorrelated,
+// the subquery is evaluated once per statement, not once per row.
+const latestIdentityPoll = `(SELECT MAX(updated_at) FROM validator_identities)`
 
 // operatorAddrs maps each consensus address the staking set names (lower-case
 // hex, the key every row here carries) to its operator address. The rows of

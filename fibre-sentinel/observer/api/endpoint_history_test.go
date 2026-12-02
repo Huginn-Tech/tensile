@@ -169,6 +169,22 @@ func ehHistory(t *testing.T, g tqGot) (string, []endpointEvent, bool) {
 func TestEndpointHistoryOnTheValidatorAnswer(t *testing.T) {
 	f := tqFixture(t)
 	ask := func(addr string) tqGot { return tqAsk(t, f.srv, "/v1/validators/"+addr+"?window=24h") }
+	// The superseded key is one the staking module no longer lists, and the
+	// fixture measured nothing of it, so it has no row and no page: its
+	// last listing's bonded status no longer seeds one (latestIdentityPoll).
+	// A key that registered a host was in the bonded provider list while it
+	// was bonded, and that record, closed when it left, gives it its page.
+	if g := ask(tqValOld); g.status != 404 {
+		t.Fatalf("the superseded key with nothing on record: %d, want 404: %s", g.status, g.body)
+	}
+	oldBech, err := consBech(tqValOld)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := store.TS(f.now.Add(-48 * time.Hour))
+	tqExec(t, f.st, `INSERT INTO endpoints (validator_cons_address, host, first_seen_at, first_seen_height, last_seen_at, last_seen_height,
+		closed_at, closed_reason) VALUES (?, ?, ?, 1, ?, 1, ?, 'left_bonded_provider_list')`,
+		oldBech, tqHostO1, store.TS(f.now.Add(-72*time.Hour)), left, left)
 	for _, c := range []struct {
 		name, addr, want string
 	}{

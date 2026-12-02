@@ -855,7 +855,13 @@ validator removed and created again under the same operator with a new
 consensus key leaves two rows with one operator address; the operator
 address then goes only to the newest row, the one it resolves to, and the
 older consensus key carries none, so its page stays linked by the
-consensus address. Every route that takes a validator takes
+consensus address. The collector stores every validator the staking
+module lists under one `updated_at` per poll, so a row older than the
+table's newest `updated_at` is one the module no longer lists (that older
+key, or a validator removed once fully unbonded): the API reads it as
+`BOND_STATUS_UNBONDED`, not jailed, with `voting_power` 0, whatever its
+last listing said, and gives it a row only where something was measured
+of it. Every route that takes a validator takes
 any of its spellings: the consensus address in hex or `celestiavalcons1…`,
 the operator address, or the operator's account address (`resolveAddr`).
 The feeds link each validator's page by its operator address too, falling
