@@ -78,7 +78,9 @@ func (c *detailCache) init() {
 // path to decide, which /status cannot do: it would have told a tool polling
 // a mistyped address to come back in five seconds, forever. An identity
 // counts only while it is bonded, as it does for a row; an unbonded validator
-// with nothing measured has none.
+// with nothing measured has none, and neither has a consensus key the
+// staking module no longer lists, whatever its last listing said
+// (latestIdentityPoll).
 //
 // The lookups are a WHERE clause so evaluation stops at the first that
 // holds. The rollups come last: their key leads with the day, so a lookup by
@@ -91,7 +93,8 @@ func (s *Server) validatorKnown(ctx context.Context, addr string) (bool, error) 
 		OR EXISTS(SELECT 1 FROM endpoints    WHERE validator_cons_address = ?)
 		OR EXISTS(SELECT 1 FROM probes       WHERE validator_address = ?)
 		OR EXISTS(SELECT 1 FROM reachability WHERE validator_address = ?)
-		OR EXISTS(SELECT 1 FROM validator_identities WHERE lower(cons_address) = ? AND status = 'BOND_STATUS_BONDED')
+		OR EXISTS(SELECT 1 FROM validator_identities WHERE lower(cons_address) = ? AND status = 'BOND_STATUS_BONDED'
+			AND updated_at = `+latestIdentityPoll+`)
 		OR EXISTS(SELECT 1 FROM obligation_daily WHERE validator_address = ?)
 		OR EXISTS(SELECT 1 FROM probe_daily      WHERE validator_address = ?)`,
 		addr, bech, addr, addr, addr, addr, addr).Scan(&one)

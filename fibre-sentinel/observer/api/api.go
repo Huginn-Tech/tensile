@@ -1014,10 +1014,11 @@ func upgradeSignalOf(meta map[string]string, now time.Time) *upgradeSignal {
 // while the signal is being published: the monikers x/signal reports as
 // not having signalled, and the monikers that more than one bonded
 // validator carries — which cannot be attributed to either. The second set
-// is counted over every bonded identity the observer knows, never over the
-// rows a request happens to be building: a request for one validator sees
-// one row, and would count its moniker as unique with its twin out of
-// sight. ok is false when nothing is published.
+// is counted over every identity the staking module lists as bonded at the
+// collector's latest poll, never over the rows a request happens to be
+// building: a request for one validator sees one row, and would count its
+// moniker as unique with its twin out of sight. ok is false when nothing is
+// published.
 func (s *Server) upgradeSignalSets(ctx context.Context) (missing, shared map[string]bool, ok bool) {
 	rows, err := s.q(ctx).QueryContext(ctx, `SELECT key, value FROM meta WHERE key IN ('fibre_active', 'signal_version', 'signal_missing')`)
 	if err != nil {
@@ -1039,9 +1040,14 @@ func (s *Server) upgradeSignalSets(ctx context.Context) (missing, shared map[str
 	for _, m := range u.MissingValidators {
 		missing[m] = true
 	}
+	// Bonded is what the staking module lists as bonded now: a consensus
+	// key it no longer lists keeps the status of its last listing, and an
+	// operator created again under a new key would otherwise share its
+	// moniker with itself (latestIdentityPoll).
 	shared = map[string]bool{}
 	srows, err := s.q(ctx).QueryContext(ctx, `SELECT moniker FROM validator_identities
-		WHERE status = 'BOND_STATUS_BONDED' AND moniker <> '' GROUP BY moniker HAVING COUNT(*) > 1`)
+		WHERE status = 'BOND_STATUS_BONDED' AND updated_at = `+latestIdentityPoll+` AND moniker <> ''
+		GROUP BY moniker HAVING COUNT(*) > 1`)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -2420,7 +2426,9 @@ type validatorRow struct {
 	// unlike everything else on this row, which this observer measured. A
 	// jailed validator still owes the shards it signed for, so the API keeps
 	// its row; the site's validator list leaves out a row that is jailed or
-	// not bonded.
+	// not bonded. A consensus key the staking module no longer lists is
+	// unbonded and not jailed, whatever its last listing said
+	// (latestIdentityPoll).
 	Jailed     bool   `json:"jailed"`
 	BondStatus string `json:"bond_status,omitempty"`
 	// SignaledUpgrade says whether this validator has signalled for the app
@@ -2443,7 +2451,7 @@ type validatorRow struct {
 	// a jailed validator depend on whether the prober had restarted since.
 	LastHost         string  `json:"last_host,omitempty"`
 	EndpointClosedAt *string `json:"endpoint_closed_at,omitempty"`
-	VotingPower      int64   `json:"voting_power"` // the staking module's; the latest assignment's only where it gives none
+	VotingPower      int64   `json:"voting_power"` // the staking module's (0 for a key it no longer lists); the latest assignment's only where it gives none
 	LastSeenAt       *string `json:"last_seen_at"`
 	// LastServedAt is the start of the newest reading in the window whose
 	// rows came back verified (HEALTHY); null when none did.
@@ -3048,23 +3056,40 @@ func (s *Server) validatorRows(ctx context.Context, win Window, only string) ([]
 	// older consensus key of an operator that holds a newer one publishes
 	// none, so its page stays linked by the consensus address. The row's own
 	// operator account still keys its timeouts below, so no count moves.
+	//
+	// A row the collector's latest poll did not refresh (listed is 0, see
+	// latestIdentityPoll) is a consensus key the staking module no longer
+	// lists: a validator removed once it unbonded fully, or the older key of
+	// an operator created again under a new one. Its status, jailed flag and
+	// tokens are those of its last listing. Taken as they are, the list
+	// published that frozen stake as the stake the chain records now, and a
+	// key last listed as bonded was seeded and counted as bonded a second
+	// time beside its operator's new key, in every bonded figure the site
+	// sums. The staking module holds no stake under such a key and it is in
+	// no set, so it reads as unbonded, not jailed, with no voting power, and
+	// it has a row only where something was measured of it, like any other
+	// unbonded validator. Its name, picture and operator handling stay.
 	ops, err := s.operatorAddrs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	account := map[string]string{}
 	irows, err := db.QueryContext(ctx, `SELECT vi.cons_address, vi.operator_address, vi.moniker, vi.identity, vi.website, vi.jailed, vi.status, vi.tokens,
-			EXISTS (SELECT 1 FROM validator_avatars a WHERE UPPER(a.identity) = UPPER(vi.identity) AND a.status = 'ok')
+			EXISTS (SELECT 1 FROM validator_avatars a WHERE UPPER(a.identity) = UPPER(vi.identity) AND a.status = 'ok'),
+			vi.updated_at = `+latestIdentityPoll+`
 		FROM validator_identities vi`)
 	if err != nil {
 		return nil, err
 	}
 	for irows.Next() {
 		var addr, op, moniker, identity, website, status, tokens string
-		var jailed, hasAvatar int
-		if err := irows.Scan(&addr, &op, &moniker, &identity, &website, &jailed, &status, &tokens, &hasAvatar); err != nil {
+		var jailed, hasAvatar, listed int
+		if err := irows.Scan(&addr, &op, &moniker, &identity, &website, &jailed, &status, &tokens, &hasAvatar, &listed); err != nil {
 			irows.Close()
 			return nil, err
+		}
+		if listed != 1 {
+			status, jailed, tokens = "BOND_STATUS_UNBONDED", 0, "0"
 		}
 		hexAddr := strings.ToLower(addr)
 		v, known := byAddr[hexAddr]
@@ -3090,7 +3115,9 @@ func (s *Server) validatorRows(ctx context.Context, win Window, only string) ([]
 		// activation, but it is the power at that blob's height, and with
 		// weeks between blobs the list showed stake from weeks ago. Each
 		// blob keeps the power its own split was computed from, on its
-		// assignments.
+		// assignments. A key the staking module no longer lists has zero
+		// tokens here (above), so its latest assignment's power does not
+		// stand in for stake it no longer holds.
 		if n, err := strconv.ParseInt(tokens, 10, 64); err == nil {
 			v.VotingPower = n / 1_000_000
 		}
