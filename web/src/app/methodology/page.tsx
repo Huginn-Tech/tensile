@@ -7,7 +7,7 @@ import { H2, H3 } from "@/components/RefHeading";
 // The rules version, as verdict.MethodologyVersion in the Go code and
 // methodology_version in /v1/meta and every export manifest. Bumped in the
 // same change as any rule that can move a figure.
-const METHODOLOGY_VERSION = "2026-10-20";
+const METHODOLOGY_VERSION = "2026-12-02";
 
 export const metadata = { title: `Methodology · ${SITE_NAME} · Celestia Fibre` };
 
@@ -228,7 +228,7 @@ export default function Methodology() {
           <Def id="reachability" name="Reachability" say="The share of endpoint checks in the period that completed a TLS handshake with the validator’s registered Fibre endpoint, with a certificate the validator’s consensus key endorsed.">
             <Formula note="a check every five minutes">handshakes with its certificate / checks</Formula>
             <Rules rows={[
-              ["Counts", "Every check from the main location, failed ones included."],
+              ["Counts", "Every check from the main location, failed ones included. A failed check counts as reached when the main location reaches the same endpoint again within a minute, on the same UTC day."],
               ["Not counted", "Checks from the second location, and a check that failed before it left Tensile."],
             ]} />
             <p>A handshake that shows another key&rsquo;s certificate, or one whose endorsement has lapsed, counts as not reached: a publisher rejects it as surely as no answer.</p>
@@ -312,7 +312,7 @@ export default function Methodology() {
           </Def>
 
           <Def id="locations" aliases={["vantage"]} name="Observation locations" say="Endpoints are checked from two locations; blobs are read from one, as one client’s download is.">
-            <p>The second location&rsquo;s checks confirm the status shown now (see <a href="#reachable-now">Reachability</a>) and enter no percentage. A blob reading follows one network path, and asking again, twice, 90 s apart, keeps a passing failure on that path from counting.</p>
+            <p>The second location&rsquo;s checks confirm the status shown now (see <a href="#reachable-now">Reachability</a>) and enter no percentage. A blob reading follows one network path, and asking again, twice, 90 s apart, keeps a passing failure on that path from counting. An endpoint check has a like allowance: one the main location reaches again within a minute counts as reached.</p>
           </Def>
         </section>
 

@@ -1273,7 +1273,12 @@ type networkResponse struct {
 	// ReachabilityWindow is every reachability heartbeat in the window that
 	// completed TLS with a certificate the validator's consensus key
 	// endorsed, over every heartbeat sent: one a publisher rejects is no more
-	// use to it than no answer. Reachability above is a census
+	// use to it than no answer. One that fell short counts as reached when
+	// this observer reached the same endpoint so again within a minute, on
+	// the same UTC day (rollup.BeatRetried): the heartbeat tries a down
+	// endpoint again every half minute and that try stands in for the
+	// endpoint's next row, so a passing failure on this observer's path is
+	// not counted against it. Reachability above is a census
 	// of the endpoints right now; this is how the whole window went, which is
 	// the difference between "two are down" and "two have been down all week".
 	// Heartbeats are pooled, so a validator that registered mid-window
@@ -1849,6 +1854,14 @@ func (s *Server) previousWindow(ctx context.Context, win Window, ex excludeSet) 
 	}
 	// Reachability and the median service time are over every validator
 	// here, whatever ex says: the shipped statements take no exclusion.
+	// The heartbeats are counted as the window's are, retry included
+	// (rollup.BeatRetried), with one edge: a retry is looked for only up to
+	// the span's end, prev.end here, so a check failed in the last minute
+	// before it whose retry came after it stays unreached in this figure,
+	// though a longer window holding both rows counts it as reached. That is
+	// at most a beat per validator at the edge, of a figure no route
+	// publishes; bounding this span by the live window's end instead would
+	// take a second end argument through rowSpanParts and the sealer.
 	if e := epochOf(ctx); e != nil && partsFor(prev) {
 		rw, lat, err := s.rowWindow(ctx, e, prev.startArg(), prev.endArg(), "", rowNeed{net: true})
 		if err != nil {
@@ -1861,9 +1874,7 @@ func (s *Server) previousWindow(ctx context.Context, win Window, ex excludeSet) 
 	}
 	db := s.q(ctx)
 	var beats, beatsOK int64
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),
-			COALESCE(SUM(CASE WHEN tcp_ok = 1 AND tls_ok = 1 AND identity_ok = 1 THEN 1 ELSE 0 END), 0)
-		FROM reachability WHERE started_at >= ? AND started_at <= ? AND outcome <> 'PROBE_ERROR' AND +vantage = ?`, prev.startArg(), prev.endArg(), s.vantage).Scan(&beats, &beatsOK); err != nil {
+	if err := db.QueryRowContext(ctx, netBeatsSQL(""), prev.startArg(), prev.endArg(), s.vantage).Scan(&beats, &beatsOK); err != nil {
 		return nil, err
 	}
 	p.Reachability = rate(beatsOK, beats)
@@ -2049,13 +2060,12 @@ func (s *Server) computeNetwork(ctx context.Context, win Window, ex excludeSet, 
 	// otherwise be chosen for the equality and walk every row this observer
 	// ever wrote instead of the window's span of reachability_started.
 	// A heartbeat counts as reached when it completed TLS with a certificate
-	// the validator's consensus key endorsed (ReachabilityWindow).
+	// the validator's consensus key endorsed, or when this vantage reached
+	// the endpoint so again within a minute (ReachabilityWindow).
 	var beats, beatsOK int64
 	if rn != nil {
 		beats, beatsOK = rn.beats, rn.identUp
-	} else if err := db.QueryRowContext(ctx, `SELECT COUNT(*),
-			COALESCE(SUM(CASE WHEN tcp_ok = 1 AND tls_ok = 1 AND identity_ok = 1 THEN 1 ELSE 0 END), 0)
-		FROM reachability WHERE started_at >= ? AND started_at <= ? AND outcome <> 'PROBE_ERROR' AND +vantage = ?`+exv,
+	} else if err := db.QueryRowContext(ctx, netBeatsSQL(exv),
 		ex.args(win.startArg(), win.endArg(), s.vantage)...).Scan(&beats, &beatsOK); err != nil {
 		return nil, err
 	}
@@ -2495,7 +2505,9 @@ type validatorRow struct {
 	// Reachability is how often this observer completed a TLS conversation with the
 	// endpoint over the window, with a certificate the validator's consensus
 	// key endorsed (one a publisher rejects counts as not reached), from the
-	// reachability heartbeat: every
+	// reachability heartbeat; a check that fell short counts as reached when
+	// this observer reached the endpoint so again within a minute, on the
+	// same UTC day (rollup.BeatRetried). The heartbeat goes to every
 	// registered validator, every five minutes, whether or not it was assigned
 	// anything. It is the closest thing here to "is the Fibre service
 	// running", and unlike the Service rate its coverage does not depend on
@@ -2514,7 +2526,8 @@ type validatorRow struct {
 	// endorsement has lapsed is serving nothing a client will accept.
 	IdentityValid Rate `json:"identity_rate_window"`
 	// LastUnreachableAt is the most recent heartbeat in the window that could
-	// not complete TLS, and LastReachableAt the most recent that did, so a
+	// not complete TLS and was not reached again within a minute
+	// (rollup.BeatRetried), and LastReachableAt the most recent that did, so a
 	// reader can tell a single outage from a service that is flapping, and
 	// the table can say how long the current state has held.
 	LastUnreachableAt *string `json:"last_unreachable_at"`
@@ -2961,7 +2974,8 @@ func (s *Server) validatorRows(ctx context.Context, win Window, only string) ([]
 				return nil, err
 			}
 			v := get(addr)
-			// reached: TLS completed with a certificate its consensus key endorsed
+			// reached: TLS completed with a certificate its consensus key
+			// endorsed, at the check or within a minute of it (valBeatsSQL)
 			v.Reachability = rate(ident, seen)
 			// Denominator is the heartbeats that reached TLS, not all of them: an
 			// unreachable endpoint presented no certificate, and counting that as

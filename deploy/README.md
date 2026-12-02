@@ -1053,7 +1053,15 @@ and seals only the days the live API had not. A partial from a build that
 folds days another way is refused as it is loaded (its definition holds the
 Go that folds them), so a seed is never a stale figure, at worst a cold
 start: the build that moved the histograms to the seal files is one, and
-its warm-up seals every day again. Sealing is most of a warm-up's time,
+its warm-up seals every day again. So is any build that changes the
+rules (`verdict.MethodologyVersion`), such as the 2026-12-02 one that
+counts a heartbeat its retry reached within a minute: every partial file
+is refused, the seed spares only the publication ledger, and the warm-up
+seals every day of the record again, on each network. Let it run to its
+exit 0 before stopping the old API, which serves meanwhile, and keep
+`-day-partials-pace` at its default on a disk the validator shares; an API
+switched to the new build before that answers its longer windows with 503
+`"computing"` until its own sealer catches up. Sealing is most of a warm-up's time,
 and at the default pace takes four times its work. On a synthetic record
 of 32 days (2.2 GB, 19,000 publications, 311,000 readings), the work of
 sealing every day from nothing is about 20 seconds of reads (4.5 GB read

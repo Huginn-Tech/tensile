@@ -320,12 +320,54 @@ func (s *sim) plan() {
 			n++
 		}
 	}
+	// A failed check of the flaky validator is tried again and reached, as
+	// the heartbeat tries a down endpoint every half minute and writes the
+	// try that reaches it: in turn 6 s, 55 s, exactly a minute (each counts
+	// the failed check as reached, rollup.BeatRetried) and 61 s later (which
+	// does not).
+	retries := 0
 	for at := s.t0; at.Before(end.Add(6 * time.Hour)); at = at.Add(10 * time.Minute) {
 		for i, v := range s.vals {
 			if v.beh == "nohost" {
 				continue
 			}
-			s.emit(at, "reachability.jsonl", s.heartbeat(v, simVantage, at.Add(time.Duration(i*37)*time.Millisecond)))
+			hb := s.heartbeat(v, simVantage, at.Add(time.Duration(i*37)*time.Millisecond))
+			s.emit(at, "reachability.jsonl", hb)
+			if v.beh == "flaky" && !hb.TCP.OK {
+				retries++
+				wait := [...]time.Duration{6 * time.Second, 55 * time.Second, time.Minute, 61 * time.Second}[retries%4]
+				r := s.beatOf(v, simVantage, hb.StartedAt.Add(wait), true)
+				s.emit(r.StartedAt, "reachability.jsonl", r)
+			}
+		}
+	}
+	// Near midnight: every day a failed check at 23:58:20 reached again at
+	// 23:58:50, the same day, and one at 23:59:40 reached again at 00:00:10,
+	// the next day's row, which forgives nothing on the day before. And
+	// once, a retry that reaches the store a day and a half after its check
+	// (day 1, 12:03:00, between two rounds and their retries), when the
+	// check's day is long sealed: the catch-up drops the day, and it is
+	// counted again with the check reached
+	// (TestARetryStoredAfterItsDayWasSealedDropsTheDay).
+	for d := 0; d < s.cfg.days; d++ {
+		day := s.t0.Add(time.Duration(d) * 24 * time.Hour)
+		for i, v := range s.vals {
+			if v.beh != "flaky" {
+				continue
+			}
+			for _, pair := range [][2]time.Duration{{23*time.Hour + 58*time.Minute + 20*time.Second, 30 * time.Second},
+				{23*time.Hour + 59*time.Minute + 40*time.Second, 30 * time.Second}} {
+				f := s.beatOf(v, simVantage, day.Add(pair[0]+time.Duration(i*37)*time.Millisecond), false)
+				s.emit(f.StartedAt, "reachability.jsonl", f)
+				r := s.beatOf(v, simVantage, f.StartedAt.Add(pair[1]), true)
+				s.emit(r.StartedAt, "reachability.jsonl", r)
+			}
+			if d == 1 {
+				f := s.beatOf(v, simVantage, day.Add(12*time.Hour+3*time.Minute), false)
+				s.emit(f.StartedAt, "reachability.jsonl", f)
+				r := s.beatOf(v, simVantage, f.StartedAt.Add(20*time.Second), true)
+				s.emit(f.StartedAt.Add(36*time.Hour), "reachability.jsonl", r)
+			}
 		}
 	}
 	s.afterPlan()
@@ -793,6 +835,27 @@ func (s *sim) heartbeat(v simVal, vantage string, at time.Time) probe.Measuremen
 		m.TLS = probe.TLSResult{Attempted: true, OK: true, DurationMS: 20, Version: "1.3"}
 		m.Identity = probe.IdentityResult{Attempted: true, OK: s.rng.IntN(20) != 0}
 		m.Outcome = probe.OutcomeReachable
+	}
+	m.TotalDurationMS = 40
+	return m
+}
+
+// beatOf is a heartbeat of v from vantage at at that reached the endpoint
+// (TLS with an endorsed certificate) or timed out on TCP, as up says. It
+// draws nothing from the run's random source, so the rest of the record is
+// what it was without it.
+func (s *sim) beatOf(v simVal, vantage string, at time.Time, up bool) probe.Measurement {
+	m := probe.Measurement{SchemaVersion: probe.MeasurementSchemaVersion, Vantage: vantage, ValidatorAddress: v.addr, ValidatorHost: v.host,
+		ScheduledAt: at, StartedAt: at, FinishedAt: at.Add(40 * time.Millisecond)}
+	m.DNS = probe.StepResult{Attempted: true, OK: true, DurationMS: 2}
+	if up {
+		m.TCP = probe.StepResult{Attempted: true, OK: true, DurationMS: 12}
+		m.TLS = probe.TLSResult{Attempted: true, OK: true, DurationMS: 20, Version: "1.3"}
+		m.Identity = probe.IdentityResult{Attempted: true, OK: true}
+		m.Outcome = probe.OutcomeReachable
+	} else {
+		m.TCP = probe.StepResult{Attempted: true, OK: false, DurationMS: 5000}
+		m.Outcome = probe.OutcomeTCPTimeout
 	}
 	m.TotalDurationMS = 40
 	return m

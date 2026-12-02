@@ -81,15 +81,37 @@ func valSeenSQL(filter string) string {
 
 // valBeatsSQL is this observer's own heartbeats per validator (the third
 // argument is its vantage): how many, how many completed TLS, how many of
-// those presented an endorsed certificate, and the newest of each kind.
+// those presented an endorsed certificate, and the newest of each kind. A
+// failed heartbeat that this vantage reached again within a minute, on the
+// same day and inside the span, counts as reached (rollup.BeatRetried): in
+// the second and the third, and it is no newest unreachable. The newest
+// reached needs no such care, as the retry is itself a reached row in the
+// span, and later.
+//
+// The bounds and the vantage are numbered (?1 to ?3) because the retry test
+// reads the span's end again; filter keeps its plain ?, which SQLite numbers
+// next (?4), so its argument still goes last, and its bare column names the
+// outer row.
 func valBeatsSQL(filter string) string {
+	retried := rollup.BeatRetried("q", "?2")
 	return `SELECT validator_address, COUNT(*),
-			COALESCE(SUM(CASE WHEN tcp_ok = 1 AND tls_ok = 1 THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN tcp_ok = 1 AND tls_ok = 1 AND identity_ok = 1 THEN 1 ELSE 0 END), 0),
-			MAX(CASE WHEN tcp_ok = 1 AND tls_ok = 1 THEN NULL ELSE started_at END),
-			MAX(CASE WHEN tcp_ok = 1 AND tls_ok = 1 THEN started_at END)
-		FROM reachability WHERE started_at >= ? AND started_at <= ? AND outcome <> 'PROBE_ERROR' AND +vantage = ?` + filter + `
+			COALESCE(SUM(CASE WHEN q.tcp_ok = 1 AND q.tls_ok = 1 THEN 1 WHEN ` + retried + ` THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN q.tcp_ok = 1 AND q.tls_ok = 1 AND q.identity_ok = 1 THEN 1 WHEN ` + retried + ` THEN 1 ELSE 0 END), 0),
+			MAX(CASE WHEN q.tcp_ok = 1 AND q.tls_ok = 1 THEN NULL WHEN ` + retried + ` THEN NULL ELSE q.started_at END),
+			MAX(CASE WHEN q.tcp_ok = 1 AND q.tls_ok = 1 THEN q.started_at END)
+		FROM reachability q WHERE q.started_at >= ?1 AND q.started_at <= ?2 AND q.outcome <> 'PROBE_ERROR' AND +q.vantage = ?3` + filter + `
 		GROUP BY validator_address`
+}
+
+// netBeatsSQL is valBeatsSQL's reached share over every validator at once:
+// this observer's own heartbeats in [?1, ?2] (?3 is its vantage), and how
+// many of them completed TLS with an endorsed certificate or were reached so
+// again within a minute (rollup.BeatRetried). filter (an exclusion) is
+// appended last, with its plain ? arguments after the three.
+func netBeatsSQL(filter string) string {
+	return `SELECT COUNT(*),
+			COALESCE(SUM(CASE WHEN q.tcp_ok = 1 AND q.tls_ok = 1 AND q.identity_ok = 1 THEN 1 WHEN ` + rollup.BeatRetried("q", "?2") + ` THEN 1 ELSE 0 END), 0)
+		FROM reachability q WHERE q.started_at >= ?1 AND q.started_at <= ?2 AND q.outcome <> 'PROBE_ERROR' AND +q.vantage = ?3` + filter
 }
 
 // The statements the day partials add beside those: the same populations,

@@ -241,6 +241,10 @@ func TestAnotherVantagesRowsMoveNoFigure(t *testing.T) {
 		f.beat("de-1", v1, host, ago, false)
 		f.beat("de-1", v2, host, ago, true)
 	}
+	// and reaches v2 half a minute after this observer's oldest failed
+	// check of it, which this observer's own retry would count as reached
+	// (rollup.BeatRetried): another vantage's never does
+	f.beat("de-1", v2, host, 20*time.Minute-30*time.Second, true)
 	after := take()
 	if !reflect.DeepEqual(before, after) {
 		t.Errorf("another vantage's rows moved a figure:\nbefore %+v\nafter  %+v", before, after)

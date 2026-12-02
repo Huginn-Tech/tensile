@@ -61,8 +61,15 @@ func TestHotQueriesUseIndexes(t *testing.T) {
 		c{"recent vantages", recentVantagesSQL, nil, []string{"COVERING INDEX reachability_vantage", "reachability_vantage (vantage=?)"}},
 		c{"other vantage's check", otherVantageSQL, []any{"ab", lo, hi, "ut-1", "h:7980"},
 			[]string{"reachability_validator_time (validator_address=? AND started_at>? AND started_at<?)"}},
-		c{"own heartbeats over a window", `SELECT COUNT(*) FROM reachability WHERE started_at >= ? AND started_at <= ? AND outcome <> 'PROBE_ERROR' AND +vantage = ?`,
-			[]any{lo, hi, "ut-1"}, []string{"reachability_started (started_at>? AND started_at<?)"}},
+		// The heartbeat figures: the window's span of reachability_started,
+		// and for a failed row the retry that counts it as reached
+		// (rollup.BeatRetried) sought by validator over at most a minute.
+		c{"own heartbeats over a window", netBeatsSQL(""), []any{lo, hi, "ut-1"}, []string{"reachability_started (started_at>? AND started_at<?)", "reachability_validator_time (validator_address=? AND started_at>? AND started_at<?)"}},
+		c{"own heartbeats over a window, some excluded", netBeatsSQL(" AND validator_address NOT IN (?)"), []any{lo, hi, "ut-1", "ab"}, []string{"reachability_started (started_at>? AND started_at<?)", "reachability_validator_time (validator_address=? AND started_at>? AND started_at<?)"}},
+		c{"own heartbeats per validator", valBeatsSQL(""), []any{lo, hi, "ut-1"}, []string{"reachability_started (started_at>? AND started_at<?)", "reachability_validator_time (validator_address=? AND started_at>? AND started_at<?)"}},
+		c{"one validator's own heartbeats", valBeatsSQL(" AND validator_address = ?"), []any{lo, hi, "ut-1", "ab"},
+			[]string{"SEARCH q USING INDEX reachability_validator_time (validator_address=? AND started_at>? AND started_at<?)",
+				"SEARCH rt USING INDEX reachability_validator_time (validator_address=? AND started_at>? AND started_at<?)"}},
 		c{"unassignable", `SELECT COUNT(*) FROM publications WHERE assignment_error != ''`, nil,
 			[]string{"publications_unassignable"}},
 		c{"unassignable recent", `SELECT COUNT(*) FROM publications WHERE settlement_height >= ? AND settlement_time >= ? AND assignment_error != ''`,
@@ -272,6 +279,16 @@ func TestHotQueriesUseIndexes(t *testing.T) {
 		for _, w := range tc.want {
 			if !strings.Contains(joined, w) {
 				t.Errorf("%s: plan does not use %q\nplan:\n%s", tc.name, w, joined)
+			}
+		}
+		// A heartbeat's retry is sought by validator and time: the vantage's
+		// index or the partial latest-answer one would walk every row of
+		// the vantage or of the validator for each failed row.
+		if strings.Contains(tc.q, "FROM reachability rt") {
+			for _, idx := range []string{"reachability_latest_answer", "reachability_vantage"} {
+				if strings.Contains(joined, idx) {
+					t.Errorf("%s: plan uses %s\nplan:\n%s", tc.name, idx, joined)
+				}
 			}
 		}
 		if strings.Contains(joined, "TEMP B-TREE FOR ORDER BY") && (strings.HasPrefix(tc.name, "latest answer") || noSort[tc.name]) {

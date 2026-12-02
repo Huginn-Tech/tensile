@@ -89,6 +89,9 @@ chain block
           └─→ measurements.jsonl (a row per attempt, attempt 1 and 2)
 
   heartbeat: every 5 min, every bonded provider's endpoint, layers 1-3 only
+          an endpoint that was down is tried again every 30 s; a try that
+          reaches it within a minute counts the failed check as reached
+          (docs/verdicts.md, Reachability)
        └─→ reachability.jsonl
 
   collector: tails all of it into SQLite with byte-offset cursors, every 10 s

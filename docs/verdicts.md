@@ -449,7 +449,20 @@ One sentence each, and what a reader should conclude.
   with a certificate the validator's consensus key endorsed, over heartbeats
   sent, per validator and network-wide. The numerator is `tcp_ok = 1 AND
   tls_ok = 1 AND identity_ok = 1`: a certificate a publisher rejects is no
-  more use to it than no answer. The identity rate ("Endorsed", over the
+  more use to it than no answer. A heartbeat that falls short counts in the
+  numerator too when this vantage has a row of the same validator and host
+  that meets it, started after it, at most 60 s later, on the same UTC day
+  and inside the window (`rollup.BeatRetried`). The heartbeat tries an
+  endpoint that was down again every 30 s, writes only a try that reaches
+  it and leaves it out of the next round, so the denominator is unchanged;
+  the retry is the same path seconds later, as a blob reading's second ask
+  90 s on is. Another vantage's rows never forgive one, and a real outage
+  stays counted, as nothing reaches the endpoint within the minute. The
+  rule holds for the whole record (methodology 2026-12-02): every window
+  and the day partials count by it, and so does the rollup; days rolled
+  before it keep their counts, and those served from the rollup (before
+  `raw_from`) precede the retry, which began 2026-10-20. The identity rate
+  ("Endorsed", over the
   completed handshakes alone) is computed and no longer served
   (`identity_status` is the published word). Heartbeats exist only
   while the validator is in `AllBondedFibreProviders`, so a jailed or
@@ -464,7 +477,8 @@ One sentence each, and what a reader should conclude.
   "Reachable
   now" (`reachable`) is the newest heartbeat or probe (any phase, assigned or
   not, gaps excluded) with TCP and TLS both successful. `last_reachable_at`
-  and `last_unreachable_at` say how long the current state has held.
+  and `last_unreachable_at` say how long the current state has held;
+  `last_unreachable_at` skips a heartbeat reached again within a minute.
 - **A closed endpoint row** (`closed_reason = left_bonded_provider_list`)
   no longer lends its host to the validator row. `host` is empty, and
   `last_host` / `endpoint_closed_at` say what was registered and when it left
@@ -777,7 +791,9 @@ what the measurement cannot separate.
   from it: asking again, twice, 90 s apart, keeps a passing failure on that
   path from counting, and a connect that timed out while this observer
   reached no server and the other validators' endpoints it tried did not
-  answer either is its own gap. A second location runs the heartbeat, which says
+  answer either is its own gap. An endpoint check has the like allowance: a
+  failed heartbeat this observer reached again within a minute counts as
+  reached (Reachability above). A second location runs the heartbeat, which says
   whether an endpoint this observer calls down answers from elsewhere; it
   adds no reading to any rate.
 
