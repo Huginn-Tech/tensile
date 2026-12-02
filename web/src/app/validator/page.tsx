@@ -738,11 +738,11 @@ function Page() {
             <span className="vd-lbl">Held now</span>
             <span className="vd-fv"><b>{load ? unit(bytes(load.stored_bytes)) : "—"}</b></span>
           </div>
-          <div className={"vd-ocf" + (rowsPerBlob ? "" : " na")} title="Rows it is assigned of each blob, by stake whatever the blob size; from the newest settled blob.">
+          <div className={"vd-ocf" + (rowsPerBlob ? "" : " na")} title="Rows it is assigned of each blob, by its stake at the newest settled blob, whatever the blob size.">
             <span className="vd-lbl">Rows per blob</span>
             <span className="vd-fv"><b>{rowsPerBlob ? int(rowsPerBlob) : "—"}</b></span>
           </div>
-          <div className="vd-ocf" title={bonded ? "Its stake as the chain records it now, the figure the Validators list sorts by." : "Its stake as the chain records it now. It counts again once the validator is back in the bonded set."}>
+          <div className="vd-ocf" title={bonded ? "Its stake as the chain records it now, the figure the Validators list sorts by." : "Its stake as the chain records it now. Out of the bonded set, it is assigned no rows of new blobs."}>
             <span className="vd-lbl">Voting power</span>
             <span className="vd-fv"><b>{int(v.voting_power)}</b>{bondWord && <em>· {bondWord}</em>}</span>
           </div>
