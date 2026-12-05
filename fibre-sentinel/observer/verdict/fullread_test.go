@@ -51,7 +51,7 @@ func newFullReadingAt(label string, needed int, settled time.Time) *fullReading 
 // connection (or was refused): everything but the answers from before one.
 func reachedServer(o probe.Outcome) bool {
 	switch o {
-	case probe.OutcomeNoHost, probe.OutcomeBadHost, probe.OutcomeDNSFail, probe.OutcomeTCPTimeout, probe.OutcomeTCPUnreachable,
+	case probe.OutcomeNoHost, probe.OutcomeNonCanonicalHost, probe.OutcomeBadHost, probe.OutcomeDNSFail, probe.OutcomeTCPTimeout, probe.OutcomeTCPUnreachable,
 		probe.OutcomeProbeError, probe.OutcomeMissed:
 		return false
 	}
@@ -156,6 +156,7 @@ func TestAFullReadingJudgesEachEndorserOnItsOwn(t *testing.T) {
 		{"tls", try{out: probe.OutcomeTLSFail}, probe.ClassFault},
 		{"nohost", try{out: probe.OutcomeNoHost}, probe.ClassFault},
 		{"badhost", try{out: probe.OutcomeBadHost}, probe.ClassFault},
+		{"noncanonical", try{out: probe.OutcomeNonCanonicalHost}, probe.ClassFault},
 		{"rpctimeout", try{out: probe.OutcomeRPCTimeout}, probe.ClassFault},
 		{"unavailable", try{out: probe.OutcomeRPCUnavailable}, probe.ClassFault},
 		{"throttled", try{out: probe.OutcomeThrottled}, probe.ClassFault},

@@ -480,8 +480,8 @@ Three levels, and they are not the same thing:
 
 **Outcome** — what happened on the wire. `SERVED_OK`, `NOT_FOUND`,
 `WRONG_ROWS`, `INVALID_ROWS`, `PARTIAL`, the transport failures,
-`SERVER_ERROR`, `RPC_THROTTLED`, `NO_REGISTERED_HOST`, `UNROUTABLE_HOST`,
-`MISSED`, `REACHABLE`. 21 of them; `AllOutcomes` exists so a new one cannot
+`SERVER_ERROR`, `RPC_THROTTLED`, `NO_REGISTERED_HOST`, `NONCANONICAL_HOST`,
+`UNROUTABLE_HOST`, `MISSED`, `REACHABLE`. 24 of them; `AllOutcomes` exists so a new one cannot
 reach a default arm unnoticed.
 
 **Classification** — the verdict on one probe, from
@@ -492,7 +492,8 @@ rows-subset-of-own, pin-stale. Order matters and is deliberate:
 
 1. observer-side first (`PROBE_ERROR`, `NOT_PROBED`, deadline, policy skip)
 2. identity (a property of the endpoint, not of a shard)
-3. registry state (`NOT_REGISTERED` — no host, or an unroutable one)
+3. registry state (`NOT_REGISTERED` — no host, an unroutable one, or, under
+   v12's client rules, one not in canonical `host:port` form)
 4. stale assignment pin → `PROBE_ERROR` (never a network-wide false accusation)
 5. unattested → `UNATTESTED`, counted neither way
 6. unassigned → `EXPECTED_UNASSIGNED` / `SERVING_UNASSIGNED`

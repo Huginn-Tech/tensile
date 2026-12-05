@@ -429,7 +429,7 @@ func TestRedialsLikeTheClient(t *testing.T) {
 		OutcomeTCPRefused: true, OutcomeTCPTimeout: true, OutcomeDNSFail: true, OutcomeTLSFail: true,
 		OutcomeRPCUnavailable: true, OutcomeRPCTimeout: true,
 		OutcomeNotFound: false, OutcomeServerError: false, OutcomeInvalidRows: false, OutcomeThrottled: false, OutcomeServedOK: false,
-		OutcomeNoHost: false, OutcomeBadHost: false,
+		OutcomeNoHost: false, OutcomeBadHost: false, OutcomeNonCanonicalHost: false,
 	} {
 		if redials(Measurement{Outcome: o}) != want {
 			t.Errorf("%s: redial %v, want %v", o, !want, want)

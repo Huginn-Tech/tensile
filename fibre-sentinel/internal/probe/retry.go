@@ -633,12 +633,17 @@ func shareable(m Measurement) bool {
 // sharers takes from j's validator's lane every attempt that m, the answer
 // of j's request, also answers: due when the request started and still
 // able to start then, its validator resolved, at the same host (and, for a
-// certificate, under the same consensus key).
+// certificate, under the same consensus key), under the same client's rules
+// for the host (canonicalHost: a blob read under v12's would not have dialled
+// a host the earlier client did, and the other way round).
 func (p *Prober) sharers(ctx context.Context, j *retryJob, m Measurement) []*retryJob {
 	v := j.target.AddressHex
 	var take []*retryJob
 	for _, o := range p.retries.lane(v) {
 		if !o.resolved || o.due.After(m.StartedAt) || !m.StartedAt.Before(o.cutoff) {
+			continue
+		}
+		if canonicalHost(o.pub) != canonicalHost(j.pub) {
 			continue
 		}
 		o.target = p.currentHost(ctx, o.pub, o.target)

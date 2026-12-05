@@ -24,6 +24,7 @@ import (
 	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d/field"
 	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d/rlc"
 	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	valaddrtypes "github.com/celestiaorg/celestia-app/v12/x/valaddr/types"
 	assign "github.com/plsgiveup/fibre/fibre-assign"
 	tlsverify "github.com/plsgiveup/fibre/fibre-tlsverify"
 	"google.golang.org/grpc"
@@ -152,6 +153,15 @@ type Input struct {
 	// host is whatever a validator put on chain and connecting to it would
 	// make this observer a port scanner driven from the chain.
 	AllowUnroutableHost bool
+
+	// CanonicalHost reads the registered host the way celestia-app v12's
+	// Fibre client does: a host not in the canonical host:port form
+	// (x/valaddr ValidateHost) is refused before anything is dialled, and
+	// the request is NONCANONICAL_HOST. Set for a blob settled at app version
+	// 12 or above (scan.V12ClientAppVersion) and for an endpoint check while
+	// the chain runs one; false keeps the rules of the client before it,
+	// which dialled whatever split into a host and a port.
+	CanonicalHost bool
 
 	SchedulePoint  SchedulePoint
 	PruneTolerance time.Duration // grace/post boundary; phase is computed from the actual start time
@@ -475,6 +485,18 @@ func Run(ctx context.Context, in Input, coder *Coder, to StepTimeouts) (m Measur
 		m.Outcome = OutcomeProbeError
 		m.RawError = "no consensus public key for validator"
 		return m
+	}
+	if in.CanonicalHost {
+		// celestia-app v12's Fibre client checks every registered host with
+		// x/valaddr's own ValidateHost before it dials (its host registry,
+		// fibre/internal/grpc/host_registry.go), and a host in any other
+		// spelling is refused there: no client of v12 connects to it, and
+		// neither does this observer.
+		if err := valaddrtypes.ValidateHost(in.Target.Host); err != nil {
+			m.Outcome = OutcomeNonCanonicalHost
+			m.RawError = "registered host is not in canonical host:port form: " + err.Error() + "; not dialled"
+			return m
+		}
 	}
 	host, port, err := net.SplitHostPort(in.Target.Host)
 	if err != nil {

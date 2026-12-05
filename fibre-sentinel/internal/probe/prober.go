@@ -990,6 +990,14 @@ func (p *Prober) finish(b *blobReading) {
 	}
 }
 
+// canonicalHost reports whether a blob is read under the rules of
+// celestia-app v12's Fibre client (Input.CanonicalHost): settled at
+// V12ClientAppVersion or above. One settled below it is read under the
+// earlier client's, whenever it is read.
+func canonicalHost(pub scan.Publication) bool {
+	return pub.SettlementAppVersion >= scan.V12ClientAppVersion
+}
+
 // inputFor is one request's input: the Fibre client's rules, the blob's
 // shared verifier.
 func (p *Prober) inputFor(pub scan.Publication, t Target, pt SchedulePoint, commitment [32]byte, rec ShardVerifier, shadowGap string) Input {
@@ -1004,6 +1012,7 @@ func (p *Prober) inputFor(pub scan.Publication, t Target, pt SchedulePoint, comm
 		ValidatorSetHeight:  pub.Assignment.ValidatorSetHeight,
 		Target:              t,
 		AllowUnroutableHost: p.cfg.AllowUnroutableHosts,
+		CanonicalHost:       canonicalHost(pub),
 		SchedulePoint:       pt,
 		PruneTolerance:      p.schedCfg().PruneTolerance,
 		ExpectedShardBytes:  ShardBytes(pub.Promise.BlobSize, pub.Assignment.ProtocolParams.OriginalRows, t.RowCount),

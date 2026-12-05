@@ -28,6 +28,7 @@ func TestClassify(t *testing.T) {
 		"context canceled": ReasonCanceled,
 		status.Error(grpccodes.Internal, "failed to store upload data: disk full").Error(): ReasonServerError,
 		"validator signature is empty": ReasonBadSignature,
+		"got invalid host dns:443":     ReasonInvalidHost,
 		"something new":                ReasonOther,
 	}
 	for text, want := range cases {
