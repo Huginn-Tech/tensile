@@ -95,14 +95,15 @@ func main() {
 	// were reachable, and whether each provider dialled was reachable, by
 	// consensus address. With onlyUp it writes and logs only the reachable
 	// ones (the retry of endpoints that were down, in fresh). Only the read
-	// of the validator set can fail it, and the read of the chain's app
-	// version until one has succeeded.
+	// of the validator set can fail it.
 	//
 	// Each dial checks the registered hosts under the rules of the Fibre
 	// client of the app version the chain runs (probe.Input.CanonicalHost):
 	// from scan.V12ClientAppVersion, a host not in the canonical host:port
 	// form is not dialled, as celestia-app v12's client dials none. A failed
-	// read keeps the version the last one gave.
+	// read keeps the version the last one gave; until one has succeeded, hosts
+	// are checked under the earlier client's rules, as before v12, and the
+	// next round reads again.
 	var (
 		appVersion  uint64
 		versionRead bool
@@ -115,7 +116,7 @@ func main() {
 		if v, verr := chain.AppVersion(ctx); verr == nil {
 			appVersion, versionRead = v, true
 		} else if !versionRead {
-			return 0, 0, nil, fmt.Errorf("app version: %w", verr)
+			log.Printf("app version: %v; checking hosts under the earlier client's rules until a read succeeds", verr)
 		} else {
 			log.Printf("app version: %v; checking hosts under app version %d's rules, as last read", verr, appVersion)
 		}
