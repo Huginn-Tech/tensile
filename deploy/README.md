@@ -914,8 +914,9 @@ on `probes` and `reachability`; `docs/SYSTEM.md`, section 4). The
 plaintext path comes with the v12 Fibre binaries; Tensile switches to it at
 app version 12. There is nothing to configure: no flag, no environment
 variable, no unit change. Below app version 12 the build opens no extra
-connection and writes and publishes what the build before it did, so it can
-go in at any time before the network activates v12.
+connection and counts every figure as the build before it did (only the
+mismatch reason's wording and the methodology version move), so it can go
+in at any time before the network activates v12.
 
 It is its own deploy, after the v12 pin's ("The chain upgraded past the
 pin" in the Runbook). The pin goes first at schema 31, with its own order

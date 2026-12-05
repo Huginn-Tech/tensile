@@ -135,7 +135,7 @@ export function diagnose(v: ValidatorDetail, c: EndpointCheck | undefined, decid
   if (lapsedPlain(v)) {
     return {
       tone: "hold", title: "Reachable; the certificate endorsement has lapsed",
-      text: `${host} answers in plaintext, which is how the default client connects from app version 12. Its certificate endorsement is outside its validity window${reason}, so a client that requires TLS is refused. ${renew}`,
+      text: `${host} answers in plaintext, which is how a v12 Fibre client connects by default. Its certificate endorsement is outside its validity window${reason}, so a client that requires TLS is refused. ${renew}`,
       docs: { href: TLS_DOCS, word: "Transport security" },
     };
   }

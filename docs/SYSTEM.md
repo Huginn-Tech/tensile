@@ -214,7 +214,8 @@ Three additive fields carry it, and no record version moves:
   round fail that it did not before.
 
 Below version 12 no plaintext connection is opened and no line carries
-`plaintext` or a heartbeat's `observer`: the files are byte for byte what
+`plaintext` or a heartbeat's `observer`; apart from the `IDENTITY_MISMATCH`
+reason, which now names a client that connects over TLS, the files are what
 they were.
 
 `state.json` is **not** a record file: it is the scanner's current param
@@ -857,7 +858,7 @@ and for one that answers in plaintext with a certificate that has only
 lapsed; the answer of an endpoint that did not show this validator's key
 stays in the record. The feeds count a heartbeat answered in plaintext as
 reached, add no kind, and change no entry ID. `methodology_version` moved to
-`2026-11-23` with the rule.
+`2026-12-05` with the rule.
 
 **HTTP caching.** A successful answer is `Cache-Control: public, max-age=15`
 unless its route sets its own; an error is `no-store`. A blob lookup that
