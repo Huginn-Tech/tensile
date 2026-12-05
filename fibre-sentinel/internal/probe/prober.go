@@ -237,6 +237,9 @@ type Prober struct {
 	cfg   Config
 	log   *scan.Logger
 	chain *scan.Chain
+	// settledAt is the app version of settlement blocks read from their
+	// headers, for publications whose record lacks it (Prober.settled).
+	settledAt settledVersions
 	// observer is stamped on every row: the build, the assignment pin, and
 	// the chain's app version as last polled. pinMu guards the version.
 	observer ObserverInfo
@@ -994,16 +997,82 @@ func (p *Prober) finish(b *blobReading) {
 // celestia-app v12's Fibre client (Input.CanonicalHost, and with it
 // Input.PlaintextFallback): settled at V12ClientAppVersion or above. One
 // settled below it is read under the earlier client's, whenever it is read.
+// The caller passes the publication through Prober.settled first.
 func canonicalHost(pub scan.Publication) bool {
 	return pub.SettlementAppVersion >= scan.V12ClientAppVersion
+}
+
+// settledVersions remembers the app version of settlement blocks read from
+// their headers (Prober.settled). App versions only rise with height, so a
+// height known to be below scan.V12ClientAppVersion settles every lower
+// height without a read.
+type settledVersions struct {
+	mu sync.Mutex
+	// below is the highest height read under scan.V12ClientAppVersion.
+	below int64
+	// at holds the version of each height read at or above it.
+	at map[int64]uint64
+}
+
+// settled is pub with the app version of its settlement block filled in
+// where the record lacks it. A publication written by a scanner older than
+// the field (scan.Publication.SettlementAppVersion) but settled in a block at
+// or above scan.V12ClientAppVersion is then read under that block's rules,
+// as if the scanner had written the field, so a scanner deployed after the
+// network's activation loses nothing. The version comes from the settlement
+// block's own header, read once per height; never from x/signal, which
+// deletes a scheduled upgrade once it applies. While the chain's last polled
+// version is below scan.V12ClientAppVersion no block can be at or above it,
+// so nothing is read and a chain still on an earlier version sees no change.
+// A header that cannot be read leaves the record as it is for this request
+// (read under the earlier rules, as it was before this lookup existed) and
+// is asked again by the next.
+func (p *Prober) settled(ctx context.Context, pub scan.Publication) scan.Publication {
+	if pub.SettlementAppVersion != 0 || pub.SettlementHeight <= 0 || p.chain == nil {
+		return pub
+	}
+	if p.observerInfo().AppVersion < scan.V12ClientAppVersion {
+		return pub
+	}
+	h := pub.SettlementHeight
+	s := &p.settledAt
+	s.mu.Lock()
+	v, known := s.at[h]
+	below := h <= s.below
+	s.mu.Unlock()
+	if below {
+		return pub
+	}
+	if !known {
+		got, err := p.chain.HeaderAppVersion(ctx, h)
+		if err != nil {
+			p.log.Printf("settlement block #%d app version: %v (read under the earlier rules this time)", h, err)
+			return pub
+		}
+		s.mu.Lock()
+		if got >= scan.V12ClientAppVersion {
+			if s.at == nil {
+				s.at = map[int64]uint64{}
+			}
+			s.at[h] = got
+		} else if h > s.below {
+			s.below = h
+		}
+		s.mu.Unlock()
+		v = got
+	}
+	if v >= scan.V12ClientAppVersion {
+		pub.SettlementAppVersion = v
+	}
+	return pub
 }
 
 // inputFor is one request's input: the Fibre client's rules, the blob's
 // shared verifier, and, for a blob settled at or above PlaintextAppVersion,
 // the plaintext connection after a failed handshake or certificate. The
-// switch is the blob's own settlement block (scan.Publication), never the
-// chain's version when the request is made: a blob settled below it is read
-// over TLS alone for good. The plaintext path
+// switch is the blob's own settlement block (scan.Publication, through
+// Prober.settled), never the chain's version when the request is made: a
+// blob settled below it is read over TLS alone for good. The plaintext path
 // comes with the v12 Fibre binaries; app version 12 is the point at which
 // Tensile reads under it.
 func (p *Prober) inputFor(pub scan.Publication, t Target, pt SchedulePoint, commitment [32]byte, rec ShardVerifier, shadowGap string) Input {

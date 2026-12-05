@@ -136,6 +136,9 @@ type blobReading struct {
 
 // newBlobReading resolves who to ask and in what order.
 func (p *Prober) newBlobReading(ctx context.Context, pub scan.Publication, pt SchedulePoint) (*blobReading, error) {
+	// The client's rules for every request of this reading, and of the
+	// retries it queues, come from the blob's settlement block.
+	pub = p.settled(ctx, pub)
 	pp := pub.Assignment.ProtocolParams
 	coder, err := p.coderFor(pp.OriginalRows, pp.TotalRows)
 	if err != nil {

@@ -76,10 +76,12 @@ type Publication struct {
 	SettlementTxIndex int       `json:"settlement_tx_index"`
 	SettlementTxCode  uint32    `json:"settlement_tx_code"` // 0 = success
 	// SettlementAppVersion is the app version in the header of the settlement
-	// block, written only from V12ClientAppVersion on. Absent (0) reads as
-	// below it, for good: a record written before the field existed, or for a
-	// block below that version, is read under the earlier rules whenever it
-	// is read. Additive, omitempty.
+	// block, written only from V12ClientAppVersion on. Absent (0) on a
+	// record of a block below that version reads as below it, for good. A
+	// record of a block at or above it written by a scanner older than the
+	// field also lacks it; the prober then reads the version from the
+	// settlement block's header (probe.Prober.settled), so a late
+	// scanner deploy loses nothing. Additive, omitempty.
 	SettlementAppVersion uint64 `json:"settlement_app_version,omitempty"`
 
 	Signer                  string `json:"signer"` // MsgPayForFibre.signer (bech32)

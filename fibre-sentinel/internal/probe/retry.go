@@ -568,6 +568,7 @@ func (p *Prober) attempt(ctx context.Context, j *retryJob) (Measurement, bool) {
 		j.target, j.resolved = t, true
 	}
 	j.target = p.currentHost(ctx, j.pub, j.target)
+	j.pub = p.settled(ctx, j.pub)
 
 	pp := j.pub.Assignment.ProtocolParams
 	coder, err := p.coderFor(pp.OriginalRows, pp.TotalRows)
@@ -642,6 +643,8 @@ func shareable(m Measurement) bool {
 // a blob read under v12's would not have dialled a host the earlier client
 // did, and would have opened a plaintext connection where one settled below
 // scan.V12ClientAppVersion does not, so neither's answer is the other's.
+// j's blob carries its settlement version already (attempt); o's is filled
+// in here the same way (Prober.settled).
 func (p *Prober) sharers(ctx context.Context, j *retryJob, m Measurement) []*retryJob {
 	v := j.target.AddressHex
 	var take []*retryJob
@@ -649,6 +652,7 @@ func (p *Prober) sharers(ctx context.Context, j *retryJob, m Measurement) []*ret
 		if !o.resolved || o.due.After(m.StartedAt) || !m.StartedAt.Before(o.cutoff) {
 			continue
 		}
+		o.pub = p.settled(ctx, o.pub)
 		if canonicalHost(o.pub) != canonicalHost(j.pub) {
 			continue
 		}
