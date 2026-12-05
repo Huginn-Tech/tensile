@@ -109,9 +109,10 @@ func main() {
 	// not dialled (probe.Input.CanonicalHost), as that client dials none, and
 	// at or above probe.PlaintextAppVersion a check whose handshake or
 	// certificate fails asks once more in plaintext. A read that fails keeps
-	// the last value. Until one has succeeded (versionRead) there is no value
-	// to keep, and the round is not run (round): a row written under the
-	// rule of the wrong version is never rewritten.
+	// the last value. Until one has succeeded (versionRead) the round runs
+	// under the earlier client's rules, as every round before v12, and the
+	// next round reads again: a chain still on app version 11 never sees a
+	// round fail that the validator-set read would have passed.
 	var (
 		appVersion  uint64
 		versionRead bool
@@ -250,21 +251,17 @@ func main() {
 			return false
 		}
 		// The app version the round's checks run under. A read that fails
-		// does not fail the round once one has succeeded: the last value
-		// stands. Before that the version is not known, and a round run on a
-		// chain at 12 or above under the earlier rule would leave rows
-		// without the plaintext answer for good: the round is failed like
-		// one whose status read failed, and tried again.
-		v, err := chain.AppVersion(ctx)
-		switch {
-		case err == nil:
+		// never fails the round: once one has succeeded the last value
+		// stands, and before that the round runs under the earlier client's
+		// rules, as before v12, and the next round reads again. (On a chain
+		// already at 12 or above such a round's rows lack the plaintext
+		// answer; the next round's read puts it back.)
+		if v, err := chain.AppVersion(ctx); err == nil {
 			appVersion, versionRead = v, true
-		case versionRead:
-			log.Printf("app version: %v", err)
-		default:
-			log.Printf("app version: %v", err)
-			st.Error(fmt.Sprintf("app version: %v", err))
-			return false
+		} else if !versionRead {
+			log.Printf("app version: %v; checking hosts under the earlier client's rules until a read succeeds", err)
+		} else {
+			log.Printf("app version: %v; checking hosts under app version %d's rules, as last read", err, appVersion)
 		}
 		provs, err := chain.BondedFibreProviders(ctx)
 		if err != nil {

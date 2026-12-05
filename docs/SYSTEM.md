@@ -208,8 +208,10 @@ Three additive fields carry it, and no record version moves:
   under it, and stamps it on each line from version 12, so a line says which
   rule it ran under. A round whose read fails keeps the version of the
   round before. Until a first read has succeeded since the process started
-  there is none to keep: such a round is not run, and is tried again like
-  one the chain side refused.
+  there is none to keep: such a round runs under the earlier client's
+  rules, as every round before version 12, and the next round reads again.
+  A failed read never fails a round, so a chain still below 12 sees no
+  round fail that it did not before.
 
 Below version 12 no plaintext connection is opened and no line carries
 `plaintext` or a heartbeat's `observer`: the files are byte for byte what
