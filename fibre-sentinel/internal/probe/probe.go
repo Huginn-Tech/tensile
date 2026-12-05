@@ -231,9 +231,20 @@ type Input struct {
 	//
 	//   - the whole request, lookup, dial and DownloadShard, gets
 	//     RequestTimeout (ClientRPCTimeout); the lookup, the connect and the
-	//     TLS handshake are bounded by it alone, as the client's are; a
-	//     request that runs out of it after the connection was made is the
-	//     validator's (RPC_TIMEOUT);
+	//     TLS handshake are bounded by it alone, as a client's are when it
+	//     dials inside the request; a request that runs out of it after the
+	//     connection was made is the validator's (RPC_TIMEOUT). This is the
+	//     cold, one-shot client: a celestia-app v12 client that has been
+	//     running usually has its connection ready before it asks (it
+	//     dials the validator set when it starts and swaps in a new
+	//     connection before the old one ages out), so for it the request's
+	//     time covers DownloadShard alone, while this observer's request
+	//     covers the connect as well. Under PlaintextFallback the TLS
+	//     handshake ends plaintextProbeTimeout before the request does
+	//     (handshake.tlsDeadline), so that a handshake that stalls still
+	//     leaves the plaintext connection the client's whole wait for the
+	//     server's first frame, as a v12 client, which asks in plaintext
+	//     first, never waits on a TLS handshake before it;
 	//   - the host's addresses are raced as the client's pick_first races
 	//     them (raceDial): the next one DialStagger after the one before it
 	//     unless that one has connected or failed, and the first to connect
@@ -446,6 +457,7 @@ func Run(ctx context.Context, in Input, coder *Coder, to StepTimeouts) (m Measur
 	// request the caller abandoned (shutdown) is this observer's gap, while
 	// one that ran out of the client's RPCTimeout is the validator's answer.
 	caller := ctx
+	var tlsDeadline time.Time
 	if in.ClientRules && in.RequestTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, in.RequestTimeout)
@@ -455,6 +467,19 @@ func Run(ctx context.Context, in Input, coder *Coder, to StepTimeouts) (m Measur
 		// gRPC's lazy dial and its resolver), so a lookup or a connect that
 		// takes 5 to 15 s is still made here.
 		to.DNS, to.TCP, to.TLS = in.RequestTimeout, in.RequestTimeout, in.RequestTimeout
+		// Under the v12 client's rules a handshake or a certificate that
+		// fails is asked once more in plaintext (plaintextLeg), which waits
+		// up to plaintextProbeTimeout for the server's first frame. The
+		// handshake ends that long before the request does, the lookup and
+		// the connect counted in, so a handshake that stalls never takes the
+		// plaintext connection's time. A request too short to hold both
+		// keeps the request's own end. Neither the earlier rule nor a row
+		// without ClientRules (the endpoint check) is bounded so.
+		if in.PlaintextFallback && in.RequestTimeout > plaintextProbeTimeout {
+			if d, ok := ctx.Deadline(); ok {
+				tlsDeadline = d.Add(-plaintextProbeTimeout)
+			}
+		}
 	}
 	m = newMeasurement(in, time.Now().UTC())
 	defer func() {
@@ -704,6 +729,7 @@ func Run(ctx context.Context, in Input, coder *Coder, to StepTimeouts) (m Measur
 	// handshake or certificate failed opens one plaintext connection after
 	// this one is closed (plaintextLeg): still one at a time.
 	hs := newHandshake(in, to)
+	hs.tlsDeadline = tlsDeadline
 	if in.SkipDownload {
 		tc, _ := hs.run(ctx, rawConn)
 		if tc == nil {

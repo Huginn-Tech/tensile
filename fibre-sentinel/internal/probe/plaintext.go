@@ -25,7 +25,10 @@ package probe
 // or after any answer from an established TLS session, and never once the
 // request's own time is over. The request's time is not extended for it: the
 // wait for the SETTINGS frame is the client's 5 s or what is left of the
-// request, whichever is less. When the endpoint does not answer in
+// request, whichever is less. To keep that wait whole, a reading's TLS
+// handshake under this rule ends 5 s before the request does
+// (handshake.tlsDeadline), since a v12 client, which asks in plaintext first,
+// never waits on a TLS handshake before it. When the endpoint does not answer in
 // plaintext, the row is the TLS connection's, with the attempt beside it
 // (Measurement.Plaintext).
 //

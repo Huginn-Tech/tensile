@@ -635,6 +635,10 @@ func TestPlaintext_OnlyAfterAFailedHandshakeOrCertificate(t *testing.T) {
 // The plaintext connection runs inside the request's own time. A server that
 // takes the connect and lets the handshake run out the request's time is
 // not asked in plaintext: nothing more is opened and the row has no attempt.
+// The request here is shorter than the plaintext wait, so the handshake keeps
+// the request's whole time (handshake.tlsDeadline is not set); a request of
+// the client's length ends the handshake early instead
+// (TestPlaintext_AStalledHandshakeLeavesThePlaintextConnectionItsTime).
 func TestPlaintext_NotOnceTheRequestsTimeIsOver(t *testing.T) {
 	down := newHangingEndpoint(t)
 	consPub, _, _ := ed25519.GenerateKey(rand.Reader)
@@ -886,5 +890,97 @@ func TestPlaintext_AnAnswerIsSharedOnlyUnderTheSameRule(t *testing.T) {
 	}
 	if s := p.sharedRow(below, m); s.Plaintext != nil || carriesPlaintext(t, s) || s.ClassificationReason != reasonMismatchToday {
 		t.Errorf("the earlier rule's shared row: plaintext %+v, reason %q", s.Plaintext, s.ClassificationReason)
+	}
+}
+
+// startStallingTLSFibre serves plaintext HTTP/2 on its port and takes a TLS
+// connection without ever answering its ClientHello: a v12 server whose TLS
+// side stalls. It returns its host:port.
+func startStallingTLSFibre(t *testing.T, srv fibretypes.FibreServer) string {
+	t.Helper()
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inClear := newChanListener(raw.Addr())
+	plainSrv := grpc.NewServer()
+	fibretypes.RegisterFibreServer(plainSrv, srv)
+	go func() { _ = plainSrv.Serve(inClear) }()
+	var mu sync.Mutex
+	var held []net.Conn
+	go func() {
+		for {
+			c, err := raw.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				first := make([]byte, 1)
+				if _, err := io.ReadFull(c, first); err != nil {
+					_ = c.Close()
+					return
+				}
+				if first[0] == 0x16 { // the ClientHello: never answered
+					mu.Lock()
+					held = append(held, c)
+					mu.Unlock()
+					return
+				}
+				select {
+				case inClear.c <- &prefixConn{Conn: c, prefix: first}:
+				case <-inClear.done:
+					_ = c.Close()
+				}
+			}()
+		}
+	}()
+	t.Cleanup(func() {
+		plainSrv.Stop()
+		_ = raw.Close()
+		mu.Lock()
+		for _, c := range held {
+			_ = c.Close()
+		}
+		mu.Unlock()
+	})
+	return raw.Addr().String()
+}
+
+// Under the v12 client's rules a TLS handshake that stalls ends
+// plaintextProbeTimeout before the request does, so the plaintext connection
+// still gets the client's whole wait for the server's first frame. Under the
+// earlier rule the handshake keeps the request's whole time, as before.
+func TestPlaintext_AStalledHandshakeLeavesThePlaintextConnectionItsTime(t *testing.T) {
+	consPub, _, _ := ed25519.GenerateKey(rand.Reader)
+	host := startStallingTLSFibre(t, notFoundFibre(nil))
+	const spare = 600 * time.Millisecond
+
+	in := probeInput(host, consPub)
+	in.PlaintextFallback, in.SkipDownload = true, true
+	in.ClientRules, in.RequestTimeout = true, plaintextProbeTimeout+spare
+	t0 := time.Now()
+	m := Run(context.Background(), in, nil, StepTimeouts{})
+	if m.Outcome != OutcomeTLSFail {
+		t.Fatalf("outcome = %s (%s), want %s", m.Outcome, m.RawError, OutcomeTLSFail)
+	}
+	if m.Plaintext == nil || !m.Plaintext.OK {
+		t.Fatalf("plaintext = %+v: a stalled handshake took the plaintext connection's time", m.Plaintext)
+	}
+	if el := time.Since(t0); el >= in.RequestTimeout {
+		t.Errorf("the request took %s of its %s", el, in.RequestTimeout)
+	}
+	if m.TLS.DurationMS > (spare + 400*time.Millisecond).Milliseconds() {
+		t.Errorf("the handshake ran %d ms, want it ended %s before the request's end", m.TLS.DurationMS, plaintextProbeTimeout)
+	}
+
+	// the earlier rule: the handshake has the request's whole time and no
+	// plaintext connection follows
+	in.PlaintextFallback, in.RequestTimeout = false, 800*time.Millisecond
+	m = Run(context.Background(), in, nil, StepTimeouts{})
+	if m.Outcome != OutcomeTLSFail || m.Plaintext != nil {
+		t.Fatalf("earlier rule: outcome %s, plaintext %+v", m.Outcome, m.Plaintext)
+	}
+	if m.TLS.DurationMS < 700 {
+		t.Errorf("earlier rule: the handshake ended after %d ms of the request's 800", m.TLS.DurationMS)
 	}
 }

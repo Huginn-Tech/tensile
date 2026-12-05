@@ -250,12 +250,17 @@ by `TestClassify_UnattestedIsNeverAFault`.
 
 ### The plaintext connection, from app version 12
 
-From app version 12 celestia-app's Fibre client connects to a server in
-plaintext first: it writes the HTTP/2 preface in clear and waits up to 5 s
-for the server's SETTINGS frame, and only a server that does not answer is
-tried over TLS. Such a client never sees the certificate. Tensile keeps TLS
-1.3 and the certificate check first, at every app version, and from version
-12 adds one step: a request whose handshake or certificate failed with TCP
+The Fibre client of celestia-app v12 connects to a server in plaintext
+first: it writes the HTTP/2 preface in clear and waits up to 5 s for the
+server's SETTINGS frame, and only a server that does not answer is tried
+over TLS. Such a client never sees the certificate. A v12 Fibre server takes
+plaintext and TLS on its one port. The plaintext path comes with the v12
+Fibre binaries, not with the chain's app version; Tensile switches to it at
+app version 12, which is on chain for every block, so the rule a row was
+read under never moves afterwards. An operator who runs the v12 Fibre
+binary before the network activates v12 is still read under the earlier
+rule until then. Tensile keeps TLS 1.3 and the certificate check first, at
+every app version, and from version 12 adds one step: a request whose handshake or certificate failed with TCP
 connected (`TLS_HANDSHAKE_FAIL`, `IDENTITY_FAIL`) opens one plaintext
 connection to the same address, once the first is closed, and does what the
 client does on it. The row records it as `plaintext`: `attempted`, `ok` (the
@@ -283,16 +288,17 @@ no blob and runs under the version the chain is at when its round starts.
 
 The plaintext connection is opened inside the request's own time, never
 after it. A reading's request has the client's 15 s as a whole, with the
-lookup, the connect and the handshake inside them, so a handshake that
-neither completes nor fails before the 15 s are over is not followed by a
-plaintext connection: the row is what it was before version 12 and carries
-no `plaintext`. The default client starts in plaintext and does not wait on
-that handshake, so on such a host this reading is stricter than the client.
-A handshake or certificate that fails with time left is followed by one: it
-waits for the SETTINGS frame 5 s or what is left of the request, whichever
-is less, and the download on it has what is left after that. A heartbeat
-bounds its handshake at 10 s inside a longer request, so it always has the
-time to ask.
+lookup, the connect and the handshake inside them. Under the rule of version
+12 the handshake ends 5 s before the request does, so a handshake that
+stalls is still followed by a plaintext connection with the client's whole
+5 s to answer, and the download on it has what is left after that. The
+default client starts in plaintext and never waits on a handshake, so on a
+host whose TLS stalls this reading is still somewhat stricter than the
+client: a large shard on a slow path may run out of time here, and a
+TLS-only server whose handshake takes more than about 10 s reads as a
+failed handshake. Below version 12 the handshake keeps the request's whole
+time, as before. A heartbeat bounds its handshake at 10 s inside a longer
+request, so it always has the time to ask.
 
 Below version 12 nothing here applies: no plaintext connection is opened and
 no row carries the field.
