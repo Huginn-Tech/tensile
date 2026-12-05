@@ -1038,7 +1038,11 @@ func (s *Scanner) retryRPCAt(ctx context.Context, what string, height int64, fn 
 		// block read before it succeeds and ends the run the run grace
 		// keys on), so an hour of discarded results at the 0.8 second
 		// blocks from app version 12, 4,500 heights, took weeks to cross
-		// with the feed stopped. The gaps are the same ones.
+		// with the feed stopped. The gaps are the same ones. What each
+		// height of the run still costs is unchanged: its gap lost events,
+		// so the next height re-reads the bonded registry and appends one
+		// host_history line per registration (maybeReseedHosts). That load
+		// was spread over ten minutes a height and now comes back to back.
 		if gone && s.resultsGoneTo > 0 && height == s.resultsGoneTo+1 {
 			s.unavailableRun++
 			s.resultsGoneTo = height
