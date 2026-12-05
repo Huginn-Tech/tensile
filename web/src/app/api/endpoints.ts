@@ -571,7 +571,12 @@ const EX_PARAMS = `{
     "base_gas": 650000,
     "gas_per_chunk": 45000,
     "chunk_bytes": 262144,
-    "utia_per_gas": 1
+    "utia_per_gas": 1,
+    "note": "gas = base_gas + gas_per_chunk × ⌈blob_size / chunk_bytes⌉; fee = ⌈gas × utia_per_gas_numerator / utia_per_gas_denominator⌉ utia in blocks from app version 12, gas × utia_per_gas utia in blocks through app version 11; the same charge whether the promise is settled or timed out",
+    "from_app_version": 12,
+    "utia_per_gas_numerator": 4,
+    "utia_per_gas_denominator": 1000,
+    "rounding": "ceil"
   }
 }`;
 

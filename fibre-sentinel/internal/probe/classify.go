@@ -530,7 +530,7 @@ func Classify(in Evidence) (Classification, string) {
 		case o == OutcomeMalformedShard:
 			return ClassServerError, "endpoint reached and identity verified; the server answered with something that is no shard of this blob (empty, unparseable, or over the receive bound of the largest shard of this blob any validator can hold, a tenth to spare and a mebibyte at least)"
 		case o == OutcomeThrottled:
-			return ClassThrottled, "endpoint reached and identity verified; the server refused the download with a rate limit, which says nothing about the shard"
+			return ClassThrottled, "endpoint reached and identity verified; the server refused the download at its own limit (ResourceExhausted), which says nothing about the shard"
 		case o.reachFailure():
 			return ClassUnreachable, "could not complete a conversation with the endpoint while it was under obligation; from one vantage this is not distinguishable from a problem on the observer's own path"
 		default:
@@ -555,7 +555,7 @@ func Classify(in Evidence) (Classification, string) {
 		case o.answeredWrong():
 			return ClassTolerated, "server error within prune-lag tolerance after must_serve_until"
 		case o == OutcomeThrottled:
-			return ClassTolerated, "rate limited within prune-lag tolerance after must_serve_until"
+			return ClassTolerated, "refused at the server's own limit within prune-lag tolerance after must_serve_until"
 		case o.reachFailure():
 			return ClassTolerated, "unreachable within prune-lag tolerance"
 		default:
@@ -584,7 +584,7 @@ func Classify(in Evidence) (Classification, string) {
 		case o.answeredWrong():
 			return ClassUnreachablePostWindow, "server error after the obligation ended"
 		case o == OutcomeThrottled:
-			return ClassUnreachablePostWindow, "rate limited after the obligation ended"
+			return ClassUnreachablePostWindow, "refused at the server's own limit after the obligation ended"
 		case o.reachFailure():
 			return ClassUnreachablePostWindow, "unreachable after the obligation ended"
 		default:

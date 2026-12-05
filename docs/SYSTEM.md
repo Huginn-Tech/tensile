@@ -826,15 +826,18 @@ close on the escrow's balance once the escrow read and the scanner stand at
 the same block. No schema change: every statement seeks an index the store
 already has.
 
-**Escrow in another denomination.** x/fibre in v10 takes a
-deposit in any denomination (no denom check in `MsgDepositToEscrow` until
-celestia-app PR #8143, on main, planned for v12; since v10.6.0, PR #8401, the ante handler
-rejects a deposit in another denomination or with a non-canonical signer in
-CheckTx and PrepareProposal, but not in ProcessProposal, so a block can
-still carry one and the handling here stays) and creates the escrow in its first
-deposit's; that account's later deposits, withdrawals and payouts are in
-the same one, and a charge on it fails on chain (the module compares two
-denominations, which panics), so it never settles a blob. The record keeps
+**Escrow in another denomination.** x/fibre through app v11 takes a
+deposit in any denomination. Since v10.6.0 (PR #8401) the ante handler
+rejects one, or one with a non-canonical signer, in CheckTx and
+PrepareProposal, but not in ProcessProposal, so a block can still carry
+one. The escrow is created in its first deposit's denomination; its later
+deposits, withdrawals and payouts are in the same one, and a charge on it
+fails on chain (the module compares two denominations, which panics), so it
+never settles a blob. From app v12 (PR #8143) `MsgDepositToEscrow` and
+`MsgRequestWithdrawal` refuse any denomination other than utia, and the v12
+upgrade (x/fibre migration 1 to 2) refunds each such escrow in full to its
+owner and deletes it and its queued withdrawals in other denominations,
+without an event. The record keeps
 each amount with its `denom` as the chain wrote it, in the `amount_utia`,
 `balance_utia` and queue columns it always had (`payments.jsonl` is
 unchanged), and the API counts a row only where its denom is `utia`: the
