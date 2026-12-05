@@ -1755,7 +1755,7 @@ func (s *Scanner) buildPublication(ctx context.Context, msg *fibretypes.MsgPayFo
 	if len(set.members) == 0 {
 		return Publication{}, fmt.Errorf("validator set at height %d has no members", pp.Height)
 	}
-	att := verifyAttestations(signBytes, msg.ValidatorSignatures, set.members)
+	att := verifyAttestations(blk.AppVersion, signBytes, msg.ValidatorSignatures, set.members)
 	if att.Unmatched > 0 || att.OutOfPosition > 0 {
 		s.log.Printf("h=%d tx=%d promise %s: %d signature entries, %d verified, %d matched no validator, %d out of position",
 			blk.Height, txIndex, hexstr(hash)[:12], att.Entries, att.Verified, att.Unmatched, att.OutOfPosition)
