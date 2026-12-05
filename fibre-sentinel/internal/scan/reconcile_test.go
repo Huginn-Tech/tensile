@@ -253,6 +253,50 @@ func TestARangeTooWideToReadIsRecordedUnresolvable(t *testing.T) {
 	}
 }
 
+// The bound on one pass's reads is a span of chain time, about 3.6 hours,
+// so it follows the block pace of the block the check is made after: 5,000
+// heights through app version 11 (2.6 s blocks), 16,250 from 12 (0.8 s). A
+// range of 6,001 heights is left unread on 11, as it always was, and read
+// whole on 12.
+func TestTheVerifyBoundFollowsTheBlockPace(t *testing.T) {
+	for v, want := range map[uint64]int64{0: 5000, 10: 5000, 11: 5000, 12: 16250, 13: 16250} {
+		if got := maxVerifyHeightsAt(v); got != want {
+			t.Errorf("app version %d: bound %d, want %d", v, got, want)
+		}
+	}
+	old := params(10*time.Minute, 4*time.Hour, 13*time.Hour)
+	shorter := params(10*time.Minute, time.Hour, 13*time.Hour)
+	for _, c := range []struct {
+		app   uint64
+		want  string
+		reads int
+	}{
+		{11, ResolutionUnresolvable, 0},
+		{12, ResolutionVerified, 6001},
+	} {
+		t.Run(fmt.Sprintf("app %d", c.app), func(t *testing.T) {
+			s := &Scanner{log: NewLogger(10), chainID: "mocha-5", startHeight: 100, params: NewParamHistory(100, old), lastReconcile: 120, appVersion: c.app}
+			_, path := storeFor(t, s)
+			s.store.SetSettledCoverFrom(100)
+			reads := 0
+			s.reconcileParamsWith(6120, func() (fibretypes.Params, error) { return shorter, nil }, func(at int64) (fibretypes.Params, error) {
+				reads++
+				if at >= 3000 {
+					return shorter, nil
+				}
+				return old, nil
+			})
+			got := readUncertainty(t, path)
+			if len(got) != 1 || got[0].FromHeight != 121 || got[0].ToHeight != 6120 || got[0].Resolution != c.want {
+				t.Fatalf("records %+v, want one 121-6120 %s", got, c.want)
+			}
+			if reads != c.reads {
+				t.Fatalf("read %d height(s), want %d", reads, c.reads)
+			}
+		})
+	}
+}
+
 // The record is the only thing that makes a range knowable downstream, so
 // nothing may move past it until it is on disk. Before this, a failed
 // append was logged and the scanner carried on: the param history had

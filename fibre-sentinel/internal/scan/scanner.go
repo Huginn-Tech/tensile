@@ -117,6 +117,11 @@ type Scanner struct {
 	// and is declared at once.
 	resultsGoneTo int64
 
+	// appVersion is the app version of the newest block read (its header),
+	// zero before the first. It sets the bounds that follow the block pace
+	// (maxVerifyHeightsAt).
+	appVersion uint64
+
 	// fibreInactive is set when the x/fibre module does not answer queries
 	// (the chain is on an app version before Fibre). The scanner keeps
 	// following blocks so it is already in place at activation, retries
@@ -1306,7 +1311,37 @@ func (s *Scanner) reconcileParamsWith(h int64, readState func() (fibretypes.Para
 // record, where the range can be the whole scan. Beyond it the range is
 // recorded unresolvable and its verdicts stay held, which is the honest
 // answer: the observer did not read those heights.
-const maxVerifyHeights = 5000
+//
+// The bound is meant as a span of chain time, about 3.6 hours, and blocks
+// set it: 5,000 heights at the 2.6 second blocks through app version 11,
+// 16,250 at the 0.8 second blocks from 12 (maxVerifyHeightsV12, the same
+// 3.25 times v12 itself scales its block-count values by). Kept at 5,000
+// from 12, a range covered about 67 minutes. Which one applies follows the
+// app version of the block the check is made after (maxVerifyHeightsAt), so
+// a range found on a chain still on 11 is judged exactly as before. The
+// read is inline: 16,250 heights is up to 16,250 sequential queries
+// (minutes) while the scan stands still, and the scan can fall behind
+// enough to trip /v1/health's scanner_lag until it catches up. That is
+// accepted for a case this rare (an outage of state reads while blocks are
+// still read, or a first check with no marker on record) over holding the
+// verdicts of a range the node could have closed.
+const (
+	maxVerifyHeights    = 5000
+	maxVerifyHeightsV12 = 16250
+)
+
+// fastBlockAppVersion is the app version the 0.8 second block floor starts
+// at (celestia-app v12's dynamic timeout commit).
+const fastBlockAppVersion = 12
+
+// maxVerifyHeightsAt is the bound for a check made after a block that ran
+// under appVersion.
+func maxVerifyHeightsAt(appVersion uint64) int64 {
+	if appVersion >= fastBlockAppVersion {
+		return maxVerifyHeightsV12
+	}
+	return maxVerifyHeights
+}
 
 // resolveUncertainty tries to close a range the only way it can be closed:
 // by reading x/fibre params at every height in it. A bisection would locate
@@ -1333,11 +1368,11 @@ func (s *Scanner) resolveUncertainty(u *ParamUncertainty, readAt func(int64) (fi
 	}
 	span := to - from + 1
 	now := time.Now().UTC()
-	if span > maxVerifyHeights {
+	if limit := maxVerifyHeightsAt(s.appVersion); span > limit {
 		u.Resolution = ResolutionUnresolvable
 		u.ResolvedAt = &now
 		u.ResolveMethod = "exhaustive_read"
-		u.ResolveError = fmt.Sprintf("the range is %d heights, over the %d this scanner will read in one pass; nothing was read, so nothing is proven", span, maxVerifyHeights)
+		u.ResolveError = fmt.Sprintf("the range is %d heights, over the %d this scanner will read in one pass; nothing was read, so nothing is proven", span, limit)
 		return true
 	}
 	var values []ResolvedValue
@@ -1519,6 +1554,7 @@ func (s *Scanner) processBlock(ctx context.Context, h int64) int {
 	// The frontier on the chain's clock, persisted with the next checkpoint:
 	// the deferred shadow verdict is drawn against it.
 	s.lastBlockTime = blk.Time.UTC()
+	s.appVersion = blk.AppVersion
 	// The first block run at FibreAppVersion is the first whose state holds
 	// x/fibre and x/valaddr: seed both there, once, instead of waiting for
 	// the next inactiveRetryEvery boundary with activation already past.

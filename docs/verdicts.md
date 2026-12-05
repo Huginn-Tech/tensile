@@ -64,7 +64,9 @@ third value between the endpoints, and a third value whose window dipped
 shorter is the entire reason the two endpoints are not a proof. Sixty
 heights is about a second against the node the scanner already follows, so
 the common case closes immediately and the values that were really in force
-go into the param history at the heights they were in force from.
+go into the param history at the heights they were in force from. The read
+is bounded at about 3.6 hours of chain time: 5,000 heights at the 2.6 second
+blocks through app version 11, 16,250 at the 0.8 second blocks from 12.
 
 While a range is open — the node could not answer, or the range is wider
 than one pass will read — every obligation it covers is **held**: the rows
