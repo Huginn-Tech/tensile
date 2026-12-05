@@ -117,6 +117,14 @@ type Scanner struct {
 	// and is declared at once.
 	resultsGoneTo int64
 
+	// checkpointedTo and checkpointedAt are the height the last checkpoint
+	// covered and when it was written; scannedTo is the newest height
+	// processed. At the tip a block that changed nothing a checkpoint
+	// writes leaves its checkpoint pending for up to tipCheckpointEvery.
+	checkpointedTo int64
+	checkpointedAt time.Time
+	scannedTo      int64
+
 	// appVersion is the app version of the newest block read (its header),
 	// zero before the first. It sets the bounds that follow the block pace
 	// (maxVerifyHeightsAt).
@@ -286,6 +294,7 @@ func (s *Scanner) Run(parent context.Context) error {
 				}
 				s.log.Fatalf("run deadline hit mid-scan at height %d: %v", h, err)
 			}
+			before := s.recordMark()
 			n := s.processBlock(ctx, h)
 			if n == blockStopped {
 				// the stop came while the block was being read: nothing of h is written, so the scan stops at h-1
@@ -308,10 +317,26 @@ func (s *Scanner) Run(parent context.Context) error {
 				}
 			}
 			next = h + 1
+			s.scannedTo = h
 			sinceCheckpoint++
-			if sinceCheckpoint >= s.cfg.CheckpointEvery || h == target {
-				s.checkpoint(next - 1)
+			switch {
+			case sinceCheckpoint >= s.cfg.CheckpointEvery:
+				s.checkpoint(h)
 				sinceCheckpoint = 0
+			case h == target:
+				// At the tip. A block that appended a line or changed
+				// what state.json holds is checkpointed at once, as every
+				// block was; one that changed nothing waits, so 0.8 s
+				// blocks do not cost three fsyncs and a state.json rewrite
+				// each on a disk shared with a validator. The status
+				// file's height still follows every block: the API's tip
+				// falls back on it.
+				if s.tipCheckpointDue(before) {
+					s.checkpoint(h)
+					sinceCheckpoint = 0
+				} else {
+					s.status.Progress(h)
+				}
 			}
 		}
 
@@ -328,6 +353,9 @@ func (s *Scanner) Run(parent context.Context) error {
 				return s.stopClean(next-1, "signal", totalPubs)
 			}
 			s.log.Fatalf("follow wait: %v", err)
+		}
+		if s.checkpointedTo == next-1 {
+			sinceCheckpoint = 0 // the wait wrote the pending checkpoint
 		}
 		target = newTarget
 		if s.cfg.MaxHeight > 0 && s.cfg.MaxHeight < target {
@@ -605,7 +633,54 @@ func (s *Scanner) checkpoint(lastScanned int64) {
 	}); err != nil {
 		s.log.Fatalf("save state: %v", err)
 	}
+	s.checkpointedTo, s.checkpointedAt = lastScanned, time.Now()
 	s.status.Progress(lastScanned)
+}
+
+// tipCheckpointEvery is the longest a block at the tip that changed nothing
+// a checkpoint writes waits for one. At the 2.6 s blocks through app
+// version 11 nearly every block still gets its own; at the 0.8 s blocks from
+// 12 about every third does, and every block that appended anything gets
+// one at once.
+var tipCheckpointEvery = 2 * time.Second
+
+// recordMark is what a block can change that a checkpoint writes or makes
+// durable: the lines appended to the record files (publications, payments,
+// failed transactions, transaction costs, host registrations, params
+// ranges), the scan gaps and the params history.
+type recordMark struct {
+	appends uint64
+	gaps    int
+	gapTo   int64
+	params  int
+}
+
+func (s *Scanner) recordMark() recordMark {
+	m := recordMark{gaps: len(s.gaps), params: s.params.Len()}
+	if s.store != nil {
+		m.appends = s.store.Appends()
+	}
+	if n := len(s.gaps); n > 0 {
+		m.gapTo = s.gaps[n-1].To
+	}
+	return m
+}
+
+// tipCheckpointDue reports whether the block just processed at the tip is
+// checkpointed now: it changed something since before (recordMark), or the
+// last checkpoint is tipCheckpointEvery old. The record is the same either
+// way. A crash before a pending checkpoint re-reads at most those few blocks
+// on restart, which append nothing, since they appended nothing.
+func (s *Scanner) tipCheckpointDue(before recordMark) bool {
+	return s.recordMark() != before || time.Since(s.checkpointedAt) >= tipCheckpointEvery
+}
+
+// flushCheckpoint writes the checkpoint a block at the tip left pending,
+// once it is due.
+func (s *Scanner) flushCheckpoint() {
+	if s.scannedTo > s.checkpointedTo && time.Since(s.checkpointedAt) >= tipCheckpointEvery {
+		s.checkpoint(s.scannedTo)
+	}
 }
 
 // recordGap notes a height the node could not serve and lets the scan move
@@ -729,6 +804,10 @@ func (s *Scanner) waitForHeight(ctx context.Context, want int64) (int64, error) 
 		if tip >= want {
 			return tip, nil
 		}
+		// No new block yet: the checkpoint the last one left pending is
+		// written once it is due, so a chain that stops making blocks does
+		// not leave state.json behind the scan for as long as it stops.
+		s.flushCheckpoint()
 		s.status.Set("chain_tip", tip)
 		// Caught up, the tip is the block just scanned and its time is known:
 		// the dashboard's block ticker reads both from this file every few

@@ -174,7 +174,13 @@ transactions' is.
 `state.json` is **not** a record file: it is the scanner's current param
 history, scan gaps, host seed and frontier. Every export carries it as a
 snapshot because `sentinel-recompute` needs all four to redraw a verdict the
-way the observer drew it.
+way the observer drew it. The scanner writes it at a checkpoint, after the
+fsync of its record files: every 20 heights during a catch-up
+(`-checkpoint-every`); at the tip at once after a block that appended a
+line or changed a gap or the params history, and otherwise at most every 2
+seconds, so the 0.8 second blocks from app version 12 do not each cost a
+rewrite. Its status file carries the height of every block either way, and a
+crash before a pending checkpoint re-reads only blocks that wrote nothing.
 
 Dedupe keys make re-ingest a no-op: a publication by `settlement_tx_hash`, a
 probe by `(vantage, promise_hash, validator_address, scheduled_at)` (a later

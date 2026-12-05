@@ -67,6 +67,14 @@ func LoadParamHistory(entries []ParamEntry) *ParamHistory {
 // Entries returns the entries oldest first (for persistence).
 func (h *ParamHistory) Entries() []ParamEntry { return append([]ParamEntry(nil), h.entries...) }
 
+// Len is the number of entries; a nil history has none.
+func (h *ParamHistory) Len() int {
+	if h == nil {
+		return 0
+	}
+	return len(h.entries)
+}
+
 func (h *ParamHistory) sort() {
 	// insertion sort: the list is tiny and almost always already ordered.
 	for i := 1; i < len(h.entries); i++ {

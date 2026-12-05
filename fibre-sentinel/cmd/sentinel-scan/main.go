@@ -43,7 +43,7 @@ func main() {
 		deadline    = flag.Duration("deadline", 0, "whole-run wall-clock cap (0 = none)")
 		includeFail = flag.Bool("include-failed", false, "retired: must stay false; failed Fibre transactions are recorded in failed_txs.jsonl")
 		storeRows   = flag.Bool("rows", true, "include full per-validator row-index lists in each record")
-		checkpoint  = flag.Int("checkpoint-every", 20, "fsync + persist cursor every N heights")
+		checkpoint  = flag.Int("checkpoint-every", 20, "fsync + persist cursor every N heights during a catch-up (at the tip: at once after a block that wrote anything, otherwise at most every 2 s)")
 		logLines    = flag.Int("log-ring", 300, "log lines kept in memory for the crash dump")
 		skipHeights = flag.String("skip-heights", "", "heights not to read, recorded and published as scan gaps: comma-separated heights and ranges a-b (e.g. 1234,2000-2005); the way out of a crash loop on one block, see deploy/README.md")
 	)

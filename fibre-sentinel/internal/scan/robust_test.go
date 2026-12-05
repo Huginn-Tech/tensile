@@ -291,3 +291,88 @@ func TestAFailedSideRecordAppendIsRetriedOntoAWholeLine(t *testing.T) {
 		})
 	}
 }
+
+// At the tip a block that changed nothing a checkpoint writes waits for the
+// next one due, so 0.8 s blocks do not each cost three fsyncs and a
+// state.json rewrite; a block that appended a line, or changed the gaps or
+// the params history, is checkpointed at once, as every block was. A pending
+// checkpoint is written once due while the scanner waits for a block.
+func TestAtTheTipOnlyABlockThatChangedSomethingIsCheckpointedAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	st, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s := &Scanner{log: NewLogger(10), chainID: "test-1", store: st, hosts: NewHostHistory(),
+		params: NewParamHistory(100, params(10*time.Minute, time.Hour, 13*time.Hour))}
+	prev := tipCheckpointEvery
+	tipCheckpointEvery = time.Hour
+	defer func() { tipCheckpointEvery = prev }()
+	last := func() int64 {
+		t.Helper()
+		ps, err := st.LoadState()
+		if err != nil || ps == nil {
+			t.Fatalf("state: %v", err)
+		}
+		return ps.LastScannedHeight
+	}
+
+	s.checkpoint(100)
+	if s.tipCheckpointDue(s.recordMark()) {
+		t.Fatal("a block that changed nothing, a moment after a checkpoint, is checkpointed")
+	}
+	for _, c := range []struct {
+		what   string
+		change func() error
+	}{
+		{"a line appended", func() error {
+			return st.AppendHostEvent(HostEvent{HostEntry: HostEntry{FromHeight: 101, ConsAddress: "bb", Host: "b.example:7980", Source: HostFromEvent}})
+		}},
+		{"a gap opened", func() error { s.noteGap(102, unavailableReason, "gone", time.Time{}, false); return nil }},
+		{"a gap extended", func() error { s.noteGap(103, unavailableReason, "gone", time.Time{}, false); return nil }},
+		{"a params change", func() error {
+			s.params.AddFinalizeEvent(103, params(10*time.Minute, 30*time.Minute, 13*time.Hour))
+			return nil
+		}},
+	} {
+		before := s.recordMark()
+		if err := c.change(); err != nil {
+			t.Fatal(err)
+		}
+		if !s.tipCheckpointDue(before) {
+			t.Fatalf("%s: not checkpointed at once", c.what)
+		}
+	}
+	before := s.recordMark()
+	if err := st.AppendParamUncertainty(ParamUncertainty{ID: "t:silent_change:3-4", Kind: UncertaintySilentChange, FromHeight: 3, ToHeight: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.tipCheckpointDue(before) {
+		t.Fatal("a params range appended: not checkpointed at once")
+	}
+	// The same line again is skipped as already on record, and changes
+	// nothing.
+	before = s.recordMark()
+	if err := st.AppendParamUncertainty(ParamUncertainty{ID: "t:silent_change:3-4", Kind: UncertaintySilentChange, FromHeight: 3, ToHeight: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if s.tipCheckpointDue(before) {
+		t.Fatal("a line skipped as already on record counted as a change")
+	}
+
+	// Pending: scanned through 105, the checkpoint still at 100.
+	s.scannedTo = 105
+	s.flushCheckpoint()
+	if got := last(); got != 100 {
+		t.Fatalf("a checkpoint not yet due was written: last scanned %d", got)
+	}
+	tipCheckpointEvery = 0
+	if !s.tipCheckpointDue(s.recordMark()) {
+		t.Fatal("a checkpoint past due is not due")
+	}
+	s.flushCheckpoint()
+	if got := last(); got != 105 || s.checkpointedTo != 105 {
+		t.Fatalf("the pending checkpoint: last scanned %d, checkpointed to %d, want 105", got, s.checkpointedTo)
+	}
+}
