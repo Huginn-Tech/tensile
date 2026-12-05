@@ -130,7 +130,7 @@ The server reads the params when the shard is uploaded, which happens
 somewhere between the promise height and the settlement tx, so the scanner
 evaluates every params entry in force anywhere in `[promise height - 1,
 settlement]` and records the **earliest** bound, setting
-`must_serve_until_ambiguous` when they do not all agree. The earliest bound is
+`must_serve_until_ambiguous` when the windows they give do not all agree. The earliest bound is
 the one no server could have undershot, so a longer window on the server can
 only produce `SERVED_PAST_WINDOW` or `EXPECTED_GONE`, never a fault. Taking
 the settlement point's params instead would compute a later deadline, which is
@@ -147,7 +147,7 @@ consensus enforces, detected with `x/fibre/types.TryParseFibreTx`) it persists:
 | `settlement_height` / `settlement_time` / `settlement_tx_hash` / `_tx_index` / `_tx_code` | the block + tx |
 | `params_at_publication` | param history at `(settlement_height, tx_index)` |
 | `must_serve_until` | `creation_timestamp + max(payment_promise_timeout, shard_retention)`, over the **earliest** params in force in `[promise height - 1, settlement]` |
-| `must_serve_until_ambiguous` | set when those params did not all agree, so the deadline is a bound rather than a value |
+| `must_serve_until_ambiguous` | set when the windows those params give did not all agree, so the deadline is a bound rather than a value (a record from before that rule was narrowed is set when any of those params differed) |
 | `assignment` | `fibre-assign` shard table over the validator set at the **promise height** |
 
 ```

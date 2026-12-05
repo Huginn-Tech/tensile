@@ -391,6 +391,38 @@ func TestMustServeUntilForPromise_ChangeInThePromiseBlock(t *testing.T) {
 	}
 }
 
+// The deadline depends on the params through max(timeout, retention) alone.
+// A change to any other param inside the upload interval (the promise
+// height window the v12 upgrade rescales, the withdrawal delay) gives every
+// candidate the same deadline, so the record is not ambiguous.
+func TestMustServeUntilForPromise_ANonDeadlineChangeIsNotAmbiguous(t *testing.T) {
+	creation := time.Unix(1700000000, 0).UTC()
+	base := params(10*time.Minute, time.Hour, 13*time.Hour)
+	rescaled := base
+	rescaled.PaymentPromiseHeightWindow = 3250
+	h := NewParamHistory(100, base)
+	if !h.AddFinalizeEvent(300, rescaled) {
+		t.Fatal("finalize event should change the value")
+	}
+	if !h.AddFinalizeEvent(305, params(10*time.Minute, time.Hour, 7*time.Hour)) {
+		t.Fatal("finalize event should change the value")
+	}
+	msu, _, basis, amb, ok := h.MustServeUntilForPromise(creation, 290, 320, 0)
+	if !ok || amb || !msu.Equal(creation.Add(time.Hour)) {
+		t.Fatalf("msu=%s amb=%v ok=%v, want creation+1h and not ambiguous", msu, amb, ok)
+	}
+	if strings.Contains(basis, "AMBIGUOUS") {
+		t.Fatalf("basis says AMBIGUOUS for a change no deadline depends on: %q", basis)
+	}
+	// The same interval with the timeout raised past the retention is a
+	// window change again, and ambiguous.
+	h.AddFinalizeEvent(310, params(2*time.Hour, time.Hour, 7*time.Hour))
+	msu, _, _, amb, _ = h.MustServeUntilForPromise(creation, 290, 320, 0)
+	if !amb || !msu.Equal(creation.Add(time.Hour)) {
+		t.Fatalf("a timeout that sets the window: msu=%s amb=%v, want creation+1h ambiguous", msu, amb)
+	}
+}
+
 // The consensus address the staking module implies must be the same
 // identifier every probe row and assignment already uses. If the derivation
 // drifts, validator names silently stop joining and every row loses its

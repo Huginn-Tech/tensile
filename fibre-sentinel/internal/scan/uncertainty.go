@@ -17,7 +17,9 @@ const (
 	// event history, so an x/fibre params change landed with no event
 	// somewhere in this range. Every publication whose upload could have
 	// fallen in it carries a must_serve_until computed from params that may
-	// not be the ones the server read. This kind HOLDS verdicts.
+	// not be the ones the server read. This kind HOLDS verdicts, unless
+	// reading every height proved the retention window never moved
+	// (WindowUnchanged).
 	UncertaintySilentChange = "silent_change"
 	// UncertaintyCheckSkipped: the state read itself failed, so the range a
 	// change could be hiding in widened. Recorded so a reader can see the
@@ -84,6 +86,15 @@ type ParamUncertainty struct {
 	Direction     string         `json:"direction,omitempty"`
 	WindowBeforeS int64          `json:"window_before_s,omitempty"`
 	WindowAfterS  int64          `json:"window_after_s,omitempty"`
+	// WindowUnchanged is set on a silent change whose params were read at
+	// every height of the range (verified) and gave the same retention
+	// window, max(payment_promise_timeout, shard_retention), at every one,
+	// equal to the window the history held before: only params the deadline
+	// does not depend on changed (the v12 upgrade rescales the promise
+	// height window this way, with no event). No deadline it covers moves,
+	// so it holds no verdict (Holds). Additive: a record written before the
+	// field existed reads false and holds as it always did.
+	WindowUnchanged bool `json:"window_unchanged,omitempty"`
 
 	// PublicationsAffected counts the publications this process appended
 	// with a settlement height in the range. IsFloor is true when the range
@@ -134,8 +145,13 @@ func (u ParamUncertainty) Key(chainID string) string {
 // record's: see store.MarkRangeCorrected and the range_corrected line in
 // corrections.jsonl, which is what carries that fact into the record so a
 // rebuild and sentinel-recompute reach the same holds.
+//
+// The one silent change that holds nothing is one proven not to touch any
+// deadline (WindowUnchanged): read at every height, its retention window
+// never moved, so there is no correction to wait for and the deadlines
+// already stamped are the right ones.
 func (u ParamUncertainty) Holds() bool {
-	return u.Kind == UncertaintySilentChange
+	return u.Kind == UncertaintySilentChange && !u.WindowUnchanged
 }
 
 // Covers reports whether a publication's upload could have fallen inside

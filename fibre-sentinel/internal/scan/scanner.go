@@ -1355,6 +1355,20 @@ func (s *Scanner) reconcileParamsWith(h int64, readState func() (fibretypes.Para
 				h, since+1, h)
 			return
 		}
+		// Only params the deadline does not depend on changed, and reading
+		// every height proved the window never moved in between: the range
+		// is still recorded, so the change is on the record, but it holds no
+		// verdict, as there is no deadline to correct. The v12 upgrade
+		// handler rescales payment_promise_height_window this way, with no
+		// event; held, that range kept its verdicts back until the
+		// collector's next pass for nothing. Endpoints alone do not prove
+		// it: a window that dipped and came back between two checks is the
+		// very case the exhaustive read exists for, so an unresolvable range
+		// keeps its hold.
+		if cur != nil && direction == "unchanged" && windowNeverMoved(u, retentionWindow(cur.Params)) {
+			u.WindowUnchanged = true
+			detail = "unchanged: only params the deadline does not depend on changed, so no recorded must_serve_until is wrong"
+		}
 		// The record is the only thing that makes this range knowable to
 		// anything downstream, and nothing here may move past it until it
 		// is on disk. So neither the param history nor the reconcile
@@ -1495,9 +1509,28 @@ func (s *Scanner) resolveUncertainty(u *ParamUncertainty, readAt func(int64) (fi
 	return true
 }
 
+// windowNeverMoved reports whether a range was read at every height
+// (verified) and every value read there gives the retention window w.
+func windowNeverMoved(u ParamUncertainty, w time.Duration) bool {
+	if u.Resolution != ResolutionVerified || len(u.Values) == 0 {
+		return false
+	}
+	for _, v := range u.Values {
+		if retentionWindow(v.Params.toParams()) != w {
+			return false
+		}
+	}
+	return true
+}
+
 func (u ParamUncertainty) resolutionNote() string {
 	switch u.Resolution {
 	case ResolutionVerified:
+		if u.WindowUnchanged {
+			return fmt.Sprintf("params were read at all %d heights in the range (%d distinct value(s)) and the retention window was the same at every one, "+
+				"so no deadline it covers moves and it holds no verdict",
+				u.HeightsRead, len(u.Values))
+		}
 		return fmt.Sprintf("params were read at all %d heights in the range (%d distinct value(s)), so the deadlines it covers can be corrected; "+
 			"its obligations stay held until the collector has applied those corrections",
 			u.HeightsRead, len(u.Values))

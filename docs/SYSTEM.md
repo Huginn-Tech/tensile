@@ -1317,7 +1317,11 @@ from outside the celestia-app module.
     been; applying that is what releases a row. The two facts are
     `param_uncertainty.resolution` and `param_uncertainty.corrected_at`,
     and `holds` is derived from both. Conflating them released the rows
-    with the old deadline and the old fault still on them.
+    with the old deadline and the old fault still on them. The one range
+    that withholds nothing is a silent change read at every height whose
+    retention window never moved (`window_unchanged`): only params the
+    deadline does not depend on changed, as when the v12 upgrade rescales
+    the promise height window, so there is nothing to correct.
 13. **No verdict is published against a deadline the observer cannot vouch
     for.** A publication whose upload interval overlaps an unclosed
     `param_uncertainty` range publishes `RETENTION_UNVERIFIED` in place of
