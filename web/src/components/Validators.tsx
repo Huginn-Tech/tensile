@@ -60,7 +60,7 @@ const ORDERS: Record<SortKey, { label: string; per?: boolean }> = {
 };
 
 /**
- * A rejected certificate, in a word: the reason a client refuses it, after the
+ * A rejected certificate, in a word: the reason a client that connects over TLS refuses it, after the
  * Fibre TLS identity spec (specs/src/fibre_tls_identity.md). The verifier
  * splits the spec's outside_validity_window into expired and not yet valid;
  * no_certificate is a peer that sent none, before the spec's checks.
@@ -100,8 +100,8 @@ export function endpoint(v: Validator): { dot: string; word: string; title: stri
     // amber as before, whichever way plaintext went: the title says what was seen (a lapsed one that answers in
     // plaintext went the other way, above)
     const saw = otherPlain(v) ? (v.identity_reason === "no_certificate" ? "answers in plaintext, but sent no TLS certificate" : "answers in plaintext, but its TLS certificate is not this validator's")
-      : plainSilent(v) ? "answered TLS with a certificate a client rejects, and did not answer in plaintext"
-      : "answered TLS with a certificate a client rejects";
+      : plainSilent(v) ? "answered TLS with a certificate that is not this validator’s or has lapsed, and did not answer in plaintext"
+      : "answered TLS with a certificate that is not this validator’s or has lapsed";
     return { dot: "hold", word: certificate(v.identity_reason), title: `${v.host}: ${saw}${checked}`, warn: true };
   }
   if (v.identity_status && v.identity_status !== "verified") return { dot: "hold", word: "Reachable, unverified", title: `${v.host}: answered TLS; no certificate check recorded yet${checked}`, warn: true };
@@ -404,7 +404,7 @@ export default function Validators({ rows, window: win, notLive, loading, failed
                   : rows.length === 0 ? "No validators on record yet."
                   : needle ? `Nothing matches “${q}”.`
                   : filter === "unreachable" ? "Every registered endpoint answered its newest check."
-                  : filter === "cert" ? "No endpoint shows a wrong certificate at its newest check."
+                  : filter === "cert" ? "No endpoint answered its newest check with a wrong or lapsed certificate."
                   : filter === "providers" ? "No bonded validator has registered a Fibre provider yet."
                   : filter === "notready" ? "No reachable endpoint reported itself not ready in its last two checks."
                   : filter === "out" ? "No validator with a record in this period is out of the bonded set."

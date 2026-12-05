@@ -206,9 +206,11 @@ type Input struct {
 	// PlaintextAppVersion: the blob's settlement block, or for a heartbeat
 	// the chain, is at or above it. A request whose TLS handshake or
 	// certificate then fails with TCP connected is made once more on one new
-	// plaintext connection to the same address, as celestia-app's Fibre
-	// client connects from that version (plaintextLeg). False, the request
-	// is the TLS connection alone, as every request before that version.
+	// plaintext connection to the same address, as celestia-app v12's Fibre
+	// client connects (plaintextLeg). The path comes with the v12 Fibre
+	// binaries; app version 12 is where this observer switches to it. False,
+	// the request is the TLS connection alone, as every request before that
+	// version.
 	PlaintextFallback bool
 
 	// Shadowers are the other settled promises over this commitment this

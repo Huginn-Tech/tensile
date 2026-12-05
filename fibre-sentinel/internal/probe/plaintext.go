@@ -12,6 +12,13 @@ package probe
 // force_tls). An endpoint whose handshake or certificate fails is therefore
 // no longer one that no client can read from.
 //
+// That path comes with the v12 Fibre binaries, not with the chain's app
+// version: old and new binaries interoperate, and a v12 server whose operator
+// upgraded early answers in plaintext before the network activates v12. This
+// observer switches at app version 12 all the same, because the app version
+// is on chain for every block, so the rule a row was read under never moves
+// afterwards; from activation every client and server runs a v12 binary.
+//
 // This observer still asks over TLS 1.3 first and checks the certificate
 // exactly as before, at every app version. Only a request made under the rule
 // of PlaintextAppVersion (Input.PlaintextFallback: the blob's settlement
@@ -33,9 +40,9 @@ package probe
 // (Measurement.Plaintext).
 //
 // probePlaintext, prefixConn and plaintextConn mirror celestia-app
-// fibre/internal/grpc/transport.go at commit 0cce9b1 (probePlaintext and its
-// two connection types), so the question this observer puts to a server is
-// the client's own. Not copied: the client's memory of a server that failed
+// fibre/internal/grpc/transport.go at v12.0.0-corto (dace3e3; probePlaintext
+// and its two connection types), so the question this observer puts to a
+// server is the client's own. Not copied: the client's memory of a server that failed
 // the probe (transportModes, TLS only for 10 minutes), since every request
 // here asks afresh and keeps no state between requests, and stallConn, the
 // write deadline of a long-lived connection, since a request's connection

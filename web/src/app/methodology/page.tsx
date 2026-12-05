@@ -231,10 +231,10 @@ export default function Methodology() {
               ["Counts", "Every check from the main location, failed ones included. A failed check counts as reached when the main location reaches the same endpoint again within a minute, on the same UTC day."],
               ["Not counted", "Checks from the second location, and a check that failed before it left Tensile."],
             ]} />
-            <p>Before app version 12 a handshake that shows another key&rsquo;s certificate, or one whose endorsement has lapsed, counts as not reached. From app version 12 the default client connects in plaintext, so such a check counts as reached when the endpoint answers in plaintext, and as not reached when it does not.</p>
+            <p>Before app version 12 a handshake that shows another key&rsquo;s certificate, or one whose endorsement has lapsed, counts as not reached: Tensile checks every endpoint over TLS, and a client that connects over TLS refuses it as surely as no answer. A v12 Fibre client connects in plaintext by default and never sees the certificate, so from app version 12 such a check counts as reached when the endpoint answers in plaintext, and as not reached when it does not.</p>
             <p>A check asks for no blob data, so reachability says nothing about serving rows, and it is not signing uptime.</p>
             <p id="reachable-now">The status shown now, reachable or unreachable, is the newest check, with two allowances. One failed check after a success still shows reachable; two in a row show unreachable. An endpoint the main location cannot reach shows reachable when the second location completed a handshake with it in the last 15 minutes. Neither allowance changes the percentage.</p>
-            <p id="wrong-certificate">An endpoint whose newest check did not show this validator&rsquo;s certificate (another key&rsquo;s, or none), or from app version 12 answered only in plaintext, shows as a wrong certificate, in amber like an unreachable one, on the map, the providers dial and the validators&rsquo; filter. So does one whose certificate has lapsed, unless from app version 12 it answers in plaintext: it then shows as reachable with an amber dot, because a client that requires TLS is still refused.</p>
+            <p id="wrong-certificate">An endpoint whose newest check did not show this validator&rsquo;s certificate (another key&rsquo;s, or none), or from app version 12 answered only in plaintext, shows as a wrong certificate, in amber like an unreachable one, on the map, the providers dial and the validators&rsquo; filter. So does one whose certificate has lapsed, unless from app version 12 it answers in plaintext: it then shows as reachable with an amber dot, because a client that connects over TLS still refuses it.</p>
           </Def>
 
           <Def id="throughput" name="Throughput" say="The median download speed of the validator’s served shards of 2 MiB or more.">
@@ -263,10 +263,11 @@ export default function Methodology() {
           <p className="ref-lead">Blob readings ask validators for rows; endpoint checks only open a connection. The two run independently.</p>
 
           <Def id="reading" aliases={["probe", "schedule"]} name="When a blob is read" say="Once, 10 minutes before its retention window ends.">
-            <p>Every validator that endorsed the blob is asked for its own rows the way celestia-app&rsquo;s Fibre client asks for a shard: in the client&rsquo;s order, 15 s per request with one re-dial. Every row that comes back is verified against the blob commitment. Validators that did not endorse owe nothing and are not asked. Every request stays on record. For a blob settled from app version 12, a request whose TLS handshake or certificate fails is made once more in plaintext on a new connection to the same address, as the default client connects, and the row is the answer of the path that answered.</p>
+            <p>Every validator that endorsed the blob is asked for its own rows over TLS, the way celestia-app&rsquo;s Fibre client asks for a shard: in the client&rsquo;s order, 15 s per request with one re-dial. Every row that comes back is verified against the blob commitment. Validators that did not endorse owe nothing and are not asked. Every request stays on record. For a blob settled from app version 12, a request whose TLS handshake or certificate fails is made once more in plaintext on a new connection to the same address, as a v12 client connects, and the row is the answer of the path that answered.</p>
             <p>A host name with several addresses is connected to as the client connects: the next address is tried 250 ms after the last, or at once when it fails, and the first to connect is used. One dead address does not fail the request.</p>
             <More summary="Timing limits">
               <p>A blob whose window, counted from its settlement, is 10 minutes or shorter is read half way through it. No request starts later than a minute before <code>must_serve_until</code>.</p>
+              <p>A request&rsquo;s 15 s cover the connection as well as the download. A v12 client that has been running usually has its connection to a validator open before it asks, so for it the 15 s cover the download alone. For a blob settled from app version 12, the TLS handshake ends 5 s before the request does, so a handshake that stalls still leaves the plaintext connection 5 s to answer.</p>
             </More>
           </Def>
 
@@ -297,7 +298,7 @@ export default function Methodology() {
             <Rules rows={[
               ["verified", "The certificate is signed by this validator’s consensus key."],
               ["expired", "The right key signed it, outside its validity window."],
-              ["not this validator’s key", "Signed by another key: a client that requires TLS refuses it."],
+              ["not this validator’s key", "Signed by another key: a client that connects over TLS refuses it."],
               ["no TLS", "The TLS handshake did not complete."],
             ]} />
           </Def>

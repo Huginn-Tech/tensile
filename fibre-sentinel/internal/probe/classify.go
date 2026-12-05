@@ -165,16 +165,18 @@ const (
 	// answered has the outcome of the plaintext connection.
 	ClassIdentityExpired Classification = "IDENTITY_EXPIRED"
 	// ClassIdentityMismatch: the TLS certificate is not endorsed by this
-	// validator's consensus key at all. No client will download from the
-	// endpoint, so it is as unusable as one that does not answer — and like
-	// UNREACHABLE it is a statement about the endpoint, not about a shard.
+	// validator's consensus key at all. A client that connects over TLS
+	// (every client before celestia-app v12) will not download from the
+	// endpoint, so to it the endpoint is as unusable as one that does not
+	// answer — and like UNREACHABLE it is a statement about the endpoint, not
+	// about a shard.
 	// It is judged before attestation (a certificate is a property of the
 	// endpoint) and held out of the serve rate: the rate speaks about shards
 	// the chain proves were stored, and a wrong certificate proves nothing
 	// about any shard. It is surfaced as the endpoint's status and in the
-	// endorsement rate instead. From app version 12 the default client
-	// connects in plaintext and never sees the certificate, so a row of a
-	// blob settled from then has this class only when the endpoint did not
+	// endorsement rate instead. A v12 Fibre client connects in plaintext by
+	// default and never sees the certificate, so a row of a blob settled
+	// from app version 12 has this class only when the endpoint did not
 	// answer in plaintext either, and its reason says so.
 	ClassIdentityMismatch Classification = "IDENTITY_MISMATCH"
 	// ClassServerError: the endpoint was reached, proved its identity and
@@ -443,7 +445,7 @@ func Classify(in Evidence) (Classification, string) {
 	// reading's row then has the outcome of the plaintext connection.
 	if o == OutcomeIdentityFail {
 		expired := "certificate is endorsed by the right consensus key but its signed validity window has lapsed"
-		mismatch := "TLS certificate is not endorsed by this validator's consensus key; no client can download from this endpoint"
+		mismatch := "TLS certificate is not endorsed by this validator's consensus key; a client that connects over TLS refuses this endpoint"
 		switch {
 		case in.PlaintextOK:
 			expired += "; the endpoint answered in plaintext"

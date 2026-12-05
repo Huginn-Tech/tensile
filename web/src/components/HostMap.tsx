@@ -812,7 +812,7 @@ export default function HostMap({ rows }: { rows: Validator[] | null }) {
         </div>
         {/* no heading of its own: the counts on the bar say what the map shows, and "Current Fibre providers" below is the one heading */}
         <div className="cm-title">
-          <p className="cm-key" title="Observed by Tensile: whether each registered host answered its latest endpoint check and showed this validator's key, and whether its server reported itself not ready for uploads at its last two checks">
+          <p className="cm-key" title="Observed by Tensile: whether each registered host answered its latest endpoint check over TLS with this validator's certificate, and whether its server reported itself not ready for uploads at its last two checks">
             <Eye />
             <span><i className="k-ok" />reachable</span>
             <span><i className="k-hold" />unreachable<span className="k-also"> or not ready</span></span>

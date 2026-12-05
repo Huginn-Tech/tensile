@@ -301,8 +301,8 @@ earlier schedule only:
 **Not served** is the only thing said against a validator: the chain *proves*
 it stored rows of a blob, and its own rows did not come back, at the reading
 and each time it was asked again — not found, bad rows or fewer of its own
-than it holds, no answer, a rejected certificate, an error, a refusal at the
-server's own limit or no registered host, as a reader using the client meets them. One gap of
+than it holds, no answer, a certificate that fails the TLS check, an error, a refusal at the
+server's own limit or no registered host, as a reader using the client over TLS meets them. One gap of
 this observer's own among its answers, or an attempt it owed that is not on
 record, leaves it counted neither way. At a reading before full readings,
 or one labelled `enough`, it was said only when the blob could *not be

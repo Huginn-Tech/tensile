@@ -194,7 +194,9 @@ starts with a stack trace, the message index cannot be read, and only the
 8 KiB cut bounds the log.
 
 The prober asks a validator only for a blob it endorsed, in window, for its
-own rows, as the client asks for a shard, and asks it again, up to twice,
+own rows, over TLS, as the client asks for a shard (from app version 12,
+once more in plaintext when the handshake or the certificate fails, as a
+v12 client connects), and asks it again, up to twice,
 only when its answer did not serve. Every request is therefore one a client
 could make. What a Fibre server limits from celestia-app v12 is counted by
 source address, whatever is asked for: connections, and requests against
@@ -904,48 +906,71 @@ migration 31 again over them (a new `applied_at`), reads `tx_costs.jsonl`
 again from its start, and its first pass fills the message rows of the
 failures stored meanwhile by itself: no step to remember.
 
-**Schema 32** (the plaintext answer of app version 12). From that version
-celestia-app's Fibre client connects in plaintext first, so a request whose
-TLS handshake or certificate failed opens one plaintext connection to the
-same address, and the store keeps whether it answered (`plaintext_ok` on
-`probes` and `reachability`; `docs/SYSTEM.md`, section 4). There is nothing
-to configure: no flag, no environment variable, no unit change. Below app
-version 12 the build opens no extra connection and writes and publishes
-what the build before it did, so it can go in at any time before the
-upgrade height, and it must be live before that height: a blob settled at
-version 12 while the older prober runs is read under the older rule, and
-its rows stay as they were recorded.
+**Schema 32** (the plaintext answer of app version 12). celestia-app v12's
+Fibre client connects in plaintext first, so from app version 12 a request
+whose TLS handshake or certificate failed opens one plaintext connection to
+the same address, and the store keeps whether it answered (`plaintext_ok`
+on `probes` and `reachability`; `docs/SYSTEM.md`, section 4). The
+plaintext path comes with the v12 Fibre binaries; Tensile switches to it at
+app version 12. There is nothing to configure: no flag, no environment
+variable, no unit change. Below app version 12 the build opens no extra
+connection and writes and publishes what the build before it did, so it can
+go in at any time before the network activates v12.
+
+It is its own deploy, after the v12 pin's ("The chain upgraded past the
+pin" in the Runbook). The pin goes first at schema 31, with its own order
+(collector and API before the scanner, the old API serving during the
+warm-up), and is one-way once its scanner has written records. This deploy
+then moves the schema to 32 on a store and a record that are already on the
+v12 pin. A deploy that carries both at once instead keeps the pin's order
+(collector, then API, then scanner, then prober and heartbeat), never the
+scanner first: a v12-pinned scanner writes records that the running
+collector and API of the earlier pin refuse.
+
+The scanner that writes `settlement_app_version` must run on a network
+before that network activates v12: the field is the switch for every
+reading of a blob, and the scanner of the v12 pin already writes it. A
+record of a block at 12 or above that lacks it still reads under the v12
+rule, because the prober then takes the version from the settlement block's
+header, so a late scanner loses nothing; but deploy in time all the same.
 
 Migration 32 is two `ADD COLUMN` statements, nullable, with no backfill and
 no row rewritten (`meta.migration_rewrites` does not move). It does move
 the schema version, so:
 
-- the whole `bin/` set goes in together, and the collector is restarted
-  before the API. The API opens the store read-only and refuses a schema
-  version that is not its own, in either direction: the new API waits for
-  the collector's migration, and the old API stops answering once the
-  collector has migrated;
+- the whole `bin/` set goes in together, built from one commit, and the
+  collector is restarted before the API. The API opens the store read-only
+  and refuses a schema version that is not its own, in either direction:
+  the new API waits for the collector's migration, and the old API stops
+  answering once the collector has migrated. The API is therefore down from
+  the collector's migration until the new API has warmed up and been
+  switched in; measure that on Mocha first and plan the mainnet window by
+  it;
 - the endorsement ledger, which is keyed on the schema version, is built
   again once, as for schema 30 and 31;
 - the day partials are derived again once. Their definition names the two
-  tables and the statements that now read the column, so the first API
-  start after the migration reads every sealed day from the rows again, to
-  the same figures. It is that start's one heavy job: keep it clear of the
-  export, the backup, the archive run and the hosting refresh, and run no
-  other heavy job on the observer's disk until the API has caught up.
+  tables and the statements that now read the column, so the warm-up reads
+  every sealed day from the rows again, to the same figures for every row
+  without the column. It is the deploy's one heavy job: keep it clear of
+  the export, the backup, the archive run and the hosting refresh, and run
+  no other heavy job on the observer's disk until the API has caught up.
 
-The order: stop the archive timer; install every binary; restart the
-scanner, the prober and the heartbeat (all three changed); restart the
-collector and wait until `SELECT MAX(version) FROM schema_migrations` reads
-32; then seed, warm up and switch the API as below, and start the archive
-timer again. The site is built and copied in place last (section 5).
+The order: stop the archive timer; install every binary from the one build;
+restart the collector and wait until `SELECT MAX(version) FROM
+schema_migrations` reads 32 (the old API stops answering here); seed, warm
+up and switch the API as below; restart the scanner, the prober and the
+heartbeat (all three changed); start the archive timer again. The site is
+built and copied in place last (section 5). On mainnet, keep the window
+clear of 00:00 to 05:00 UTC, as for the pin.
 
 **Going back past schema 32.** The older build never reads the two columns,
 so the way back is the version row alone, with the collector and the API
-stopped and the previous `bin/` set installed:
+stopped and the previous `bin/` set (the v12 pin's, at schema 31)
+installed:
 
 ```sh
-DB=/var/lib/fibre-observer/mocha/observer.db
+NETWORK=mocha   # or mainnet
+DB=/var/lib/fibre-observer/$NETWORK/observer.db
 sudo -u fibre-observer sqlite3 -bail "$DB" ".timeout 5000" "DELETE FROM schema_migrations WHERE version > 31;"
 sudo -u fibre-observer sqlite3 "$DB" ".timeout 5000" "SELECT MAX(version) FROM schema_migrations;"
 ```
@@ -955,6 +980,9 @@ later upgrade runs migration 32 again over them. The older API derives its
 day partials again once, and reads an endpoint check by the earlier rule: one
 answered in plaintext counts there as the handshake or the certificate that
 failed. A reading's row keeps the outcome and class it was recorded with.
+This way back is to the pin's build only: a deploy that carried the pin and
+plaintext together cannot go back past the pin once its scanner has
+restarted, since the earlier pin's build refuses the records written since.
 
 **Once anything is retired.** A collector that reads a retired range
 ("Retiring local copies" below) reads it from the exports; one from before

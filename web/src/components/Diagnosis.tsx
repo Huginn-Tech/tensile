@@ -151,7 +151,7 @@ export function diagnose(v: ValidatorDetail, c: EndpointCheck | undefined, decid
       tone: "hold", title: "The certificate endorsement has lapsed",
       text: plainSilent
         ? `${host} completes TLS, but its certificate endorsement is outside its validity window${reason}, and it did not answer in plaintext, so clients cannot connect. ${renew}`
-        : `${host} completes TLS, but its certificate endorsement is outside its validity window${reason}, so publishers will not upload here. ${renew}`,
+        : `${host} completes TLS, but its certificate endorsement is outside its validity window${reason}, so a client that connects over TLS refuses it. ${renew}`,
       docs: { href: TLS_DOCS, word: "Transport security" },
     };
   }
@@ -162,7 +162,7 @@ export function diagnose(v: ValidatorDetail, c: EndpointCheck | undefined, decid
         ? `${host} answers in plaintext, but its TLS certificate is not endorsed by this validator’s consensus key${reason}, so a client that requires TLS is refused. ${repoint}`
         : plainSilent
           ? `${host} completes TLS, but its certificate is not endorsed by this validator’s consensus key${reason}, and it did not answer in plaintext, so clients cannot connect. ${repoint}`
-          : `${host} completes TLS, but its certificate is not endorsed by this validator’s consensus key${reason}, so publishers will not upload here. ${repoint}`,
+          : `${host} completes TLS, but its certificate is not endorsed by this validator’s consensus key${reason}, so a client that connects over TLS refuses it. ${repoint}`,
       docs: { href: TLS_DOCS, word: "Transport security" },
     };
   }

@@ -2606,8 +2606,8 @@ type validatorRow struct {
 	// IdentityValid is how often the certificate presented was endorsed by
 	// this validator's consensus key, over the heartbeats that got far enough
 	// to see a certificate. A validator whose endpoint is up but whose
-	// endorsement has lapsed is serving nothing a client that requires TLS
-	// will accept. It is the certificate's own figure at every app version:
+	// endorsement has lapsed is serving nothing a client that connects over
+	// TLS will accept. It is the certificate's own figure at every app version:
 	// a plaintext answer is in neither its numerator nor its denominator.
 	IdentityValid Rate `json:"identity_rate_window"`
 	// LastUnreachableAt is the most recent heartbeat in the window that could

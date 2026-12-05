@@ -447,7 +447,7 @@ func TestValidatorFeedReadsThePlaintextAnswer(t *testing.T) {
 				t.Errorf("a lapsed certificate beside a plaintext answer: %s", s)
 			}
 		case strings.Contains(s, "not endorsed by this validator's key"):
-			if !strings.HasSuffix(s, " A client will refuse it.") || strings.Contains(s, "requires TLS") {
+			if !strings.HasSuffix(s, " A client that connects over TLS will refuse it.") || strings.Contains(s, "requires TLS") {
 				t.Errorf("a wrong certificate with no plaintext answer: %s", s)
 			}
 		default:

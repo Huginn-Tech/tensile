@@ -173,22 +173,30 @@ publications and payments are, and fsynced at the checkpoint, before
 re-scan, its seen-set bounded above the checkpoint as the failed
 transactions' is.
 
-**The plaintext connection, from app version 12.** From that version
-celestia-app's Fibre client connects in plaintext first (the HTTP/2 preface
-in clear, up to 5 s for the server's SETTINGS frame) and never sees the
-certificate. The prober keeps TLS 1.3 and the certificate check first, and a
-request whose handshake or certificate failed with TCP connected then opens
-one plaintext connection to the same address, after the first is closed and
-in the same place among the 12 it holds to one server
-(`internal/probe/plaintext.go`). A reading's request keeps its time: the
-plaintext leg runs inside the request's own 15 s, and is not opened once
-that is over. A heartbeat's bound grows by one connect and the 5 s wait.
+**The plaintext connection, from app version 12.** celestia-app v12's Fibre
+client connects in plaintext first (the HTTP/2 preface in clear, up to 5 s
+for the server's SETTINGS frame) and never sees the certificate. The
+plaintext path comes with the v12 Fibre binaries, not with the chain's app
+version; Tensile switches to it at app version 12, which is on chain for
+every block, so a row's rule never moves afterwards. The prober keeps TLS
+1.3 and the certificate check first, and a request whose handshake or
+certificate failed with TCP connected then opens one plaintext connection to
+the same address, after the first is closed and in the same place among the
+12 it holds to one server (`internal/probe/plaintext.go`). A reading's
+request keeps its time: the plaintext leg runs inside the request's own
+15 s, and is not opened once that is over; the TLS handshake ends 5 s before
+the request does, so a handshake that stalls still leaves the plaintext leg
+its 5 s. A heartbeat's bound grows by one connect and the 5 s wait.
 Three additive fields carry it, and no record version moves:
 
 - `settlement_app_version` on a publication: the app version of its
   settlement block. It is the switch for every request of that blob's
-  reading: 12 or above, the request runs under the rule above; absent or
-  below, it does not.
+  reading: 12 or above, the request runs under the rule above; below, it
+  does not. Only the scanner writes it. A record of a block at 12 or above
+  that lacks it (a scanner older than the field) takes the version from
+  the settlement block's header, read by the prober once per height while
+  the chain is at 12 or above; never from `x/signal`, which deletes a
+  scheduled upgrade once it applies.
 - `plaintext` on a measurement or a heartbeat (`attempted`, `ok`,
   `duration_ms`, `error`): present only when the request opened the
   connection. When it answered, a reading's download, outcome and class are

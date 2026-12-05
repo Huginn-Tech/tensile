@@ -4,11 +4,12 @@
 // network overview's "reachable now" and "TLS identity" columns are built
 // from on days when a validator has no assignment to probe.
 //
-// From app version 12 (probe.PlaintextAppVersion) celestia-app's Fibre client
-// connects in plaintext first and never sees the certificate. The chain's app
-// version is read once per round, and while it is at or above 12 an endpoint
-// whose handshake or certificate failed with TCP connected is asked once more
-// on one new plaintext connection, opened after the first is closed
+// celestia-app v12's Fibre client connects in plaintext first and never sees
+// the certificate. That path comes with the v12 Fibre binaries; the heartbeat
+// switches to it at app version 12 (probe.PlaintextAppVersion). The chain's
+// app version is read once per round, and while it is at or above 12 an
+// endpoint whose handshake or certificate failed with TCP connected is asked
+// once more on one new plaintext connection, opened after the first is closed
 // (probe.Input.PlaintextFallback). Below 12 no such connection is opened and
 // every record is what it was.
 //

@@ -7,10 +7,12 @@ import (
 	"time"
 )
 
-// The reasons a certificate failure has had on every row so far. A row
-// without the plaintext field keeps them byte for byte.
+// The reasons a certificate failure has on a row without the plaintext
+// field, which takes no wording from it. (The mismatch reason's last clause
+// said "no client can download from this endpoint" until 2026-12-05; rows
+// stored before keep their own text.)
 const (
-	reasonMismatchToday = "TLS certificate is not endorsed by this validator's consensus key; no client can download from this endpoint"
+	reasonMismatchToday = "TLS certificate is not endorsed by this validator's consensus key; a client that connects over TLS refuses this endpoint"
 	reasonExpiredToday  = "certificate is endorsed by the right consensus key but its signed validity window has lapsed"
 )
 

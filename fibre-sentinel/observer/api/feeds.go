@@ -592,9 +592,11 @@ func (s *Server) validatorFeed(ctx context.Context, addr, authority string, now 
 			}
 			e.Summary += "."
 		case feed.KindIdentityProblem:
-			// The endpoint also answered in plaintext (app version 12): only
-			// a client that requires TLS refuses the certificate.
-			refuse := "A client will refuse it."
+			// A client that connects over TLS refuses the certificate. When
+			// the endpoint also answered in plaintext (app version 12), only
+			// a client that requires TLS does: a v12 client reads in
+			// plaintext by default.
+			refuse := "A client that connects over TLS will refuse it."
 			if ev.Plaintext {
 				refuse = "A client that requires TLS will refuse it."
 			}
