@@ -89,9 +89,11 @@ chain block
           └─→ measurements.jsonl (a row per attempt, attempt 1 and 2)
 
   heartbeat: every 5 min, every bonded provider's endpoint, layers 1-3 only
-          an endpoint that was down is tried again every 30 s; a try that
-          reaches it within a minute counts the failed check as reached
-          (docs/verdicts.md, Reachability)
+       ├─ an endpoint that was down is tried again every 30 s; a try that
+       │  reaches it within a minute counts the failed check as reached
+       │  (docs/verdicts.md, Reachability)
+       ├─ at app version 12 or above (read once per round): one plaintext
+       │  connection after a handshake or a certificate that failed
        └─→ reachability.jsonl
 
   collector: tails all of it into SQLite with byte-offset cursors, every 10 s
@@ -170,6 +172,40 @@ publications and payments are, and fsynced at the checkpoint, before
 `state.json` moves; a line lost before the fsync is written again by the
 re-scan, its seen-set bounded above the checkpoint as the failed
 transactions' is.
+
+**The plaintext connection, from app version 12.** From that version
+celestia-app's Fibre client connects in plaintext first (the HTTP/2 preface
+in clear, up to 5 s for the server's SETTINGS frame) and never sees the
+certificate. The prober keeps TLS 1.3 and the certificate check first, and a
+request whose handshake or certificate failed with TCP connected then opens
+one plaintext connection to the same address, after the first is closed and
+in the same place among the 12 it holds to one server
+(`internal/probe/plaintext.go`). A reading's request keeps its time: the
+plaintext leg runs inside the request's own 15 s, and is not opened once
+that is over. A heartbeat's bound grows by one connect and the 5 s wait.
+Three additive fields carry it, and no record version moves:
+
+- `settlement_app_version` on a publication: the app version of its
+  settlement block. It is the switch for every request of that blob's
+  reading: 12 or above, the request runs under the rule above; absent or
+  below, it does not.
+- `plaintext` on a measurement or a heartbeat (`attempted`, `ok`,
+  `duration_ms`, `error`): present only when the request opened the
+  connection. When it answered, a reading's download, outcome and class are
+  that connection's, and `tls` and `identity` stay what the first one
+  showed; a heartbeat keeps the TLS connection's outcome and asks the
+  readiness question on the plaintext one.
+- `observer` on a heartbeat (`build`, `assign_pin`, `app_version`): the
+  heartbeat reads the chain's app version once per round, runs the round
+  under it, and stamps it on each line from version 12, so a line says which
+  rule it ran under. A round whose read fails keeps the version of the
+  round before. Until a first read has succeeded since the process started
+  there is none to keep: such a round is not run, and is tried again like
+  one the chain side refused.
+
+Below version 12 no plaintext connection is opened and no line carries
+`plaintext` or a heartbeat's `observer`: the files are byte for byte what
+they were.
 
 `state.json` is **not** a record file: it is the scanner's current param
 history, scan gaps, host seed and frontier. Every export carries it as a
@@ -338,7 +374,7 @@ needs a full VACUUM, which is why an existing DB has to be deleted). The
 collector owns the schema; the API opens `query_only` and refuses a database
 older *or* newer than the binary expects.
 
-**Schema version 31.** Base tables from `schema.sql`: `schema_migrations`,
+**Schema version 32.** Base tables from `schema.sql`: `schema_migrations`,
 `observer_runs`, `ingest_cursors`, `params_history`, `publications`,
 `assignments`, `endpoints`, `probes`, `meta`, `reachability`. Migrations add:
 
@@ -370,6 +406,7 @@ older *or* newer than the binary expects.
 | 29 | what the earlier sampling and the second vantage's confirmations left goes: the indexes `probes_sampling_started` and `probes_cleared`, and the empty table `probe_confirmations` with its indexes (the migration refuses if it holds a row; the columns `probes.cleared_by` and `confirmed_by` stay, unread, since dropping a column rewrites the table). `must_serve_until_ambiguous` is set from the records where they say so, and written on every insert. No row is rewritten but those; an older build refuses the store, and the way back is a copy taken before (`deploy/README.md`, "Going back past schema 29") |
 | 30 | `failed_txs` and its index `failed_txs_tx (tx_hash, height, tx_index)`: one row per failed inclusion from `failed_txs.jsonl`, its line verbatim, read only by the lookups and lists section 4 names under `failed_txs.jsonl`, and in no count, rollup, slim encoder or aggregate. Pure DDL: `meta.migration_rewrites` does not move, so the day partials are kept, but the schema version does, so the endorsement ledger, which is keyed on it, is built again once (and on the way back only if the kept schema-29 ledger is not put back). The way back deletes the version row and the file's `ingest_cursors` row (`deploy/README.md`, "Going back past schema 30") |
 | 31 | the transaction page: `tx_costs` and its index `tx_costs_tx (tx_hash, height, tx_index)`, one row per line of `tx_costs.jsonl`, its line verbatim, keyed `(height, tx_index)`; `failed_tx_msgs`, one row per top-level Fibre message of a final failure, by the account a list names it under (a set-host by its operator address); and the indexes `payments_tx (tx_hash, msg_index)` and `host_events_at (from_height, from_tx_index, cons_address)`, by which `/v1/txs/{hash}` seeks a movement and a registration. Read only by `/v1/txs/{hash}`, the blob's `tx_cost`, a validator's `endpoint_history` and a publisher's transactions (`/v1/publishers/{addr}/txs`: its failed deposits and withdrawal requests from `failed_tx_msgs`); in no count, rollup, slim encoder or aggregate. Pure DDL: `meta.migration_rewrites` does not move, so the day partials are kept, but the schema version does, so the endorsement ledger is built again once (and on the way back only if the kept schema-30 ledger is not put back). `failed_tx_msgs` is written with each failure, in the same transaction, from the record `failed_txs` keeps for its key (never from a later line with the same key); the failures stored before 31 was applied get theirs from the collector's first pass (`store.FillFailedTxMsgs`, recorded in meta `failed_tx_msgs_from` as the version-31 row's `applied_at`), and again by itself after any way back and second upgrade, which applies 31 again. The way back deletes the version row and the `tx_costs.jsonl` cursor row (`deploy/README.md`, "Going back past schema 31") |
+| 32 | the plaintext answer of app version 12: `plaintext_ok` on `probes` and on `reachability`, nullable, without a default. NULL means the request opened no plaintext connection, which is every row stored before the migration and every row whose TLS and certificate passed; 0 that it opened one and got no answer; 1 that the endpoint answered. Written with the row from the record's `plaintext` field, and named in the insert only for a row that carries one. Every figure reads it as an added arm, `COALESCE(plaintext_ok,0) = 1`, so a row without it counts as it did. Two `ADD COLUMN` statements and no backfill: `meta.migration_rewrites` does not move. The two tables' definitions do move, and the day partials name them, so the sealed days are derived again once, to the same figures (`deploy/README.md`, "Schema 32") |
 
 **The slim record (migration 27, `store/slim.go`, `internal/slim`).** A row this
 build writes keeps in `raw_json` the slim form of its record: every field of the
@@ -782,6 +819,35 @@ GET /v1/params                x/fibre params + change log (heights, block times)
 GET /v1/signing               endorsements per settled promise against the ⅔ quorum
 GET /v1/hosting               where the registered endpoints are hosted, and how concentrated
 ```
+
+**The plaintext answer in the API (from app version 12).** Three fields,
+each absent on anything that opened no plaintext connection, so absent on
+every answer below that version:
+
+- `plaintext` on a validator (the list, the page and the status route):
+  whether the endpoint answered in plaintext at the check its state is read
+  from. With it true the endpoint is `reachable` whatever `identity_status`
+  says: `expired`, `mismatch`, or `no_tls` when no handshake completed. One
+  check without TLS after one that completed it keeps the earlier
+  certificate's word, as one failed check keeps the state. A reading runs
+  under its blob's rule, so for a retention window after the chain reaches
+  version 12 the readings ask in TLS alone: when such a reading is the
+  newest answer and its certificate was refused, the field is the answer of
+  the endpoint check before it, beside the reading's certificate.
+- `last_endpoint_check.plaintext_ok` (the page and the status route): what
+  the newest check's own plaintext connection did.
+- `plaintext` on a reading's row (`/v1/probes`, a blob's probes): whether
+  that request's plaintext connection answered. With it true the row's
+  outcome and rows are that connection's.
+
+`reachable` is TCP, and TLS or a plaintext answer. `reachability_window`
+counts a heartbeat that completed TLS with an endorsed certificate or was
+answered in plaintext. `readiness` is published for a verified endpoint,
+and for one that answers in plaintext with a certificate that has only
+lapsed; the answer of an endpoint that did not show this validator's key
+stays in the record. The feeds count a heartbeat answered in plaintext as
+reached, add no kind, and change no entry ID. `methodology_version` moved to
+`2026-11-23` with the rule.
 
 **HTTP caching.** A successful answer is `Cache-Control: public, max-age=15`
 unless its route sets its own; an error is `no-store`. A blob lookup that

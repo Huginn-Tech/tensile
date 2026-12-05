@@ -40,6 +40,7 @@ func fullRow() validatorRow {
 	}
 	r.Readiness, r.Ready, r.ReadinessCheckedAt = readinessUnchecked, &yes, s("2026-09-07T12:00:00Z")
 	r.ReadinessLastAnswer, r.ReadinessLastAnswerAt = readinessReady, s("2026-09-07T11:55:00Z")
+	r.Plaintext = &no
 	return r
 }
 
@@ -92,7 +93,7 @@ func TestValidatorProjectionsCopyTheRow(t *testing.T) {
 	// checked below
 	flat := []string{"address", "cons_address", "moniker", "operator_address", "avatar_url", "jailed", "bond_status",
 		"signaled_upgrade", "host", "last_host", "endpoint_closed_at", "voting_power", "last_seen_at", "last_served_at", "reachable", "endpoint_state",
-		"identity_status", "identity_reason", "confirmed_from", "also_failed_from", "last_reachable_at",
+		"identity_status", "identity_reason", "plaintext", "confirmed_from", "also_failed_from", "last_reachable_at",
 		"readiness", "ready", "readiness_checked_at", "readiness_last_answer", "readiness_last_answer_at",
 		"obligations", "provisional_faults"}
 	split := func(m map[string]any) (signing, load, hosting map[string]any) {

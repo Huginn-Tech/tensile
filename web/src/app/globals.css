@@ -525,6 +525,10 @@ td a.plain:hover, td a.fault:hover { text-decoration: underline; }
 .vt tbody .fig, .vt tbody .fig .rate, .vt tbody .state { font-weight: 500; }
 /* the endpoint's word starts at one width in every row, so the dots keep a column */
 @media (min-width: 721px) { .vlist .vt-ep .state { min-width: 5.9em; } }
+/* the amber dot after Reachable (a lapsed certificate beside a plaintext answer): its words read from the left, not
+   centred as the cell is, and on a wider screen it takes no width of its own, so the word stays in its column */
+.vt .vt-ep .warn-tip { text-align: left; }
+@media (min-width: 721px) { .vlist .vt-ep button.warn { margin-right: -24px; } }
 /* upload readiness: its two words in the calm tones of the state dots, a dash muted */
 .rd.ok { color: var(--ok-ink); font-weight: 500; }
 .rd.hold { color: var(--hold-ink); font-weight: 500; }

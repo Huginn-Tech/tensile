@@ -69,9 +69,9 @@ func TestARetryStoredAfterItsDayWasSealedDropsTheDay(t *testing.T) {
 	}
 	after := part()
 	// the retry itself, and the check it counts as reached
-	if after.Beats != before.Beats+1 || after.Up != before.Up+2 || after.IdentUp != before.IdentUp+2 {
-		t.Errorf("row day %s: beats %d up %d endorsed %d, then %d %d %d: want one more beat and two more reached",
-			d, before.Beats, before.Up, before.IdentUp, after.Beats, after.Up, after.IdentUp)
+	if after.Beats != before.Beats+1 || after.Up != before.Up+2 || after.IdentUp != before.IdentUp+2 || after.Answered != before.Answered+2 {
+		t.Errorf("row day %s: beats %d up %d endorsed %d answered %d, then %d %d %d %d: want one more beat and two more reached",
+			d, before.Beats, before.Up, before.IdentUp, before.Answered, after.Beats, after.Up, after.IdentUp, after.Answered)
 	}
 	t.Logf("%s", s.compare(srv, rng, 0, "sealed again"))
 }

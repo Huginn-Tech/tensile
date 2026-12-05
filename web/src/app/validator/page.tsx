@@ -530,8 +530,13 @@ function Page() {
     ["TLS", c.tls_ok, c.tls_ok ? `${c.tls_ms} ms` : ""],
     ["Identity", c.identity_ok, c.identity_ok ? "" : c.identity_reason ?? ""],
   ] : [];
-  // the server's own answer to whether it is ready for uploads, asked once the identity is verified; absent from a
-  // check that asked nothing
+  // from app version 12, a check whose handshake or certificate failed asks once more in plaintext, as the default
+  // client connects; absent from a check that opened no such connection. It and the readiness asked over it come after
+  // a failed stage, so that failure does not mark them as never reached
+  const afterPlain = c?.plaintext_ok != null;
+  if (c && c.plaintext_ok != null) stages.push(["Plaintext", c.plaintext_ok, "", "Asked after the TLS check did not pass"]);
+  // the server's own answer to whether it is ready for uploads, asked once the identity is verified (or, from app
+  // version 12, over a plaintext connection that answered); absent from a check that asked nothing
   if (c?.readiness) {
     const r = c.readiness;
     stages.push(["Readiness", r === "serving" ? true : r === "not_serving" ? false : null,
@@ -641,7 +646,7 @@ function Page() {
                 <span><b title={utcWord(c.at)}>{whenUTC(c.at)}</b> <em>· {ago(c.at)}</em></span>
                 <span className="vd-stages" title={[c.host !== v.host && `checked ${c.host}`, c.raw_error].filter(Boolean).join(" · ") || "The newest handshake with the registered endpoint, stage by stage."}>
                   {stages.map(([name, ok, note, title], i) => {
-                    const skip = ok === null || (firstFail >= 0 && i > firstFail);
+                    const skip = ok === null || (firstFail >= 0 && i > firstFail && !(afterPlain && (name === "Plaintext" || name === "Readiness")));
                     return <span key={name} className={ok ? "ok" : skip ? "skip" : "bad"} title={title}>{name} <i aria-hidden="true">{ok ? "✓" : skip ? "–" : "✗"}</i>{note && <em>{note}</em>}</span>;
                   })}
                 </span>
@@ -694,7 +699,7 @@ function Page() {
         {/* the period's other figures in one row under them, each in a frame of its own: separate measurements, read one
             by one */}
         <div className="vd-boxes">
-          <div className="vd-box" title={!bonded ? "Out of the bonded set: its endpoint is not checked." : reach ? `${int(reach.num)} of ${int(reach.den)} checks in the period completed TLS with this validator’s certificate, counting a failed check reached again within a minute; not signing uptime.${v.last_unreachable_at ? ` Last unreachable ${utcWord(v.last_unreachable_at)}.` : ""}` : "No handshake yet."}>
+          <div className="vd-box" title={!bonded ? "Out of the bonded set: its endpoint is not checked." : reach ? `${int(reach.num)} of ${int(reach.den)} checks in the period were answered: TLS with this validator’s certificate, or plaintext from app version 12, counting a failed check answered again within a minute; not signing uptime.${v.last_unreachable_at ? ` Last unreachable ${utcWord(v.last_unreachable_at)}.` : ""}` : "No handshake yet."}>
             <span className="vd-lbl">Reachability</span>
             <span className="vd-fv"><b>{reach ? pctOf(reach.num, reach.den) : "—"}</b>{reach && <em>{int(reach.num)} / {int(reach.den)}</em>}</span>
           </div>

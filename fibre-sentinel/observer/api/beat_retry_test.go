@@ -31,6 +31,24 @@ func (f *vantageFixture) beatAt(vantage, addr, host string, at time.Time, tcp, t
 
 // failed is a check that timed out on TCP; reached one that completed TLS
 // with an endorsed certificate.
+// plainAt stores a heartbeat whose TLS handshake failed with TCP connected
+// and that opened its one plaintext connection (app version 12): answered
+// says whether the endpoint answered on it (plaintext_ok).
+func (f *vantageFixture) plainAt(vantage, addr, host string, at time.Time, answered bool) {
+	f.t.Helper()
+	ok := 0
+	if answered {
+		ok = 1
+	}
+	ts := store.TS(at)
+	if _, err := f.st.DB().Exec(`INSERT INTO reachability (dedupe_key, vantage, validator_address, validator_host, height, scheduled_at, started_at,
+		dns_ok, tcp_ok, tcp_ms, tls_ok, tls_ms, identity_ok, identity_reason, outcome, raw_error, total_duration_ms, raw_json, plaintext_ok)
+		VALUES (?, ?, ?, ?, 1, ?, ?, 1, 1, 10, 0, 20, 0, '', 'TLS_HANDSHAKE_FAIL', '', 30, '{}', ?)`,
+		vantage+"|"+addr+"|"+ts+"|"+host+"|plain", vantage, addr, host, ts, ts, ok); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func (f *vantageFixture) failed(vantage, addr, host string, at time.Time) {
 	f.t.Helper()
 	f.beatAt(vantage, addr, host, at, false, false, false, "TCP_TIMEOUT")
@@ -141,6 +159,25 @@ func TestARetryWithinAMinuteCountsTheCheckAsReached(t *testing.T) {
 			f.failed("ut-1", a, host, base)
 			f.reached("ut-1", a, host, base.Add(30*time.Second))
 		}, want{rateOf{2, 3}, rateOf{2, 2}, base.Add(-10 * time.Minute)}},
+		// From app version 12 a retry answered in plaintext forgives the
+		// check in the answered count (rollup.BeatAnswered), and is no help
+		// to the certificate's own rate, which it never reached.
+		{"retry answered in plaintext", "00000000000000000000000000000000000000bd", func(a string) {
+			f.failed("ut-1", a, host, base)
+			f.plainAt("ut-1", a, host, base.Add(6*time.Second), true)
+		}, want{rateOf{2, 2}, rateOf{0, 0}, time.Time{}}},
+		{"retry whose plaintext connection did not answer", "00000000000000000000000000000000000000be", func(a string) {
+			f.failed("ut-1", a, host, base)
+			f.plainAt("ut-1", a, host, base.Add(6*time.Second), false)
+		}, want{rateOf{0, 2}, rateOf{0, 0}, base.Add(6 * time.Second)}},
+		{"a check answered in plaintext, retried in full", "00000000000000000000000000000000000000bf", func(a string) {
+			f.plainAt("ut-1", a, host, base, true)
+			f.reached("ut-1", a, host, base.Add(6*time.Second))
+		}, want{rateOf{2, 2}, rateOf{2, 2}, time.Time{}}},
+		{"retry answered in plaintext a nanosecond past the minute", "00000000000000000000000000000000000000c0", func(a string) {
+			f.failed("ut-1", a, host, base)
+			f.plainAt("ut-1", a, host, base.Add(time.Minute+time.Nanosecond), true)
+		}, want{rateOf{1, 2}, rateOf{0, 0}, base}},
 	}
 	for _, c := range cases {
 		f.endpoint(c.addr, host)
@@ -194,15 +231,19 @@ func TestARetryWithinAMinuteCountsTheCheckAsReached(t *testing.T) {
 func TestTheNetworkCountsARetryWithinAMinuteAsReached(t *testing.T) {
 	f := newVantageFixture(t)
 	const host = "h:7980"
-	in := "00000000000000000000000000000000000000c1"   // forgiven
-	late := "00000000000000000000000000000000000000c2" // reached again 61 s on: a failure
+	in := "00000000000000000000000000000000000000c1"    // forgiven
+	late := "00000000000000000000000000000000000000c2"  // reached again 61 s on: a failure
+	plain := "00000000000000000000000000000000000000c3" // forgiven by a retry answered in plaintext
 	f.endpoint(in, host)
 	f.endpoint(late, host)
+	f.endpoint(plain, host)
 	base := f.now.Add(-2 * time.Hour).Truncate(time.Hour)
 	f.failed("ut-1", in, host, base)
 	f.reached("ut-1", in, host, base.Add(6*time.Second))
 	f.failed("ut-1", late, host, base)
 	f.reached("ut-1", late, host, base.Add(61*time.Second))
+	f.failed("ut-1", plain, host, base)
+	f.plainAt("ut-1", plain, host, base.Add(6*time.Second), true)
 	// the day before, in the previous window: one forgiven pair
 	prev := f.now.Add(-30 * time.Hour).Truncate(time.Hour)
 	f.failed("ut-1", in, host, prev)
@@ -215,15 +256,15 @@ func TestTheNetworkCountsARetryWithinAMinuteAsReached(t *testing.T) {
 		} `json:"previous"`
 	}
 	networkOf(t, f.st, "ut-1", "24h", time.Time{}, &net)
-	if net.Window != (rateOf{3, 4}) {
-		t.Errorf("network: %+v, want 3/4", net.Window)
+	if net.Window != (rateOf{5, 6}) {
+		t.Errorf("network: %+v, want 5/6", net.Window)
 	}
 	if net.Prev == nil || net.Prev.Reach != (rateOf{2, 2}) {
 		t.Errorf("previous window: %+v, want 2/2", net.Prev)
 	}
 	networkOf(t, f.st, "ut-1", "7d", time.Time{}, &net)
-	if net.Window != (rateOf{5, 6}) {
-		t.Errorf("network over 7d: %+v, want 5/6", net.Window)
+	if net.Window != (rateOf{7, 8}) {
+		t.Errorf("network over 7d: %+v, want 7/8", net.Window)
 	}
 	raw, err := api.NetworkExcludingJSON(f.st, "ut-1", "24h", []string{late})
 	if err != nil {
@@ -235,8 +276,8 @@ func TestTheNetworkCountsARetryWithinAMinuteAsReached(t *testing.T) {
 	if err := json.Unmarshal(raw, &ex); err != nil {
 		t.Fatal(err)
 	}
-	if ex.Window != (rateOf{2, 2}) {
-		t.Errorf("network without %s: %+v, want 2/2", late, ex.Window)
+	if ex.Window != (rateOf{4, 4}) {
+		t.Errorf("network without %s: %+v, want 4/4", late, ex.Window)
 	}
 }
 

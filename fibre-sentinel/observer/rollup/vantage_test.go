@@ -63,6 +63,20 @@ func insertBeat(t *testing.T, st *store.Store, v, a string, at time.Time, up boo
 	}
 }
 
+// insertPlainBeat stores one heartbeat of validator a from vantage v at at
+// whose TLS handshake failed with TCP connected and whose plaintext
+// connection (app version 12) answered or not.
+func insertPlainBeat(t *testing.T, st *store.Store, v, a string, at time.Time, answered bool) {
+	t.Helper()
+	m := probe.Measurement{Vantage: v, ValidatorAddress: a, ValidatorHost: "h:7980", ScheduledAt: at, StartedAt: at, Outcome: probe.OutcomeTLSFail}
+	m.DNS.OK, m.TCP.OK = true, true
+	m.Plaintext = &probe.PlaintextResult{Attempted: true, OK: answered}
+	raw, _ := json.Marshal(m)
+	if _, err := st.InsertReachability(m, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A rolled day counts heartbeats as the API does (BeatRetried): a failed
 // check its own vantage reached again within a minute, on the same day,
 // counts as reached; one reached 61 s on, or only after midnight, does
@@ -90,10 +104,16 @@ func TestRollupCountsARetryWithinAMinuteAsReached(t *testing.T) {
 	insertBeat(t, st, "ut-1", "cc", day.Add(24*time.Hour+10*time.Second), true)
 	insertBeat(t, st, "de-1", "dd", at, false)
 	insertBeat(t, st, "ut-1", "dd", at.Add(6*time.Second), true)
+	// beats_up and identity_up are the TLS and certificate counts: a retry
+	// answered in plaintext forgives nothing there (it is BeatAnswered's,
+	// which the API's answered count reads, and probe_daily has no column
+	// for it), and a check answered in plaintext is in neither.
+	insertBeat(t, st, "ut-1", "gg", at, false)
+	insertPlainBeat(t, st, "ut-1", "gg", at.Add(6*time.Second), true)
 	if _, err := rollup.Run(context.Background(), st, now, rollup.Config{RollupAfter: 14 * 24 * time.Hour, Vantage: "ut-1"}); err != nil {
 		t.Fatal(err)
 	}
-	for a, want := range map[string][3]int64{"aa": {2, 2, 2}, "bb": {2, 1, 1}, "cc": {1, 0, 0}, "dd": {1, 1, 1}} {
+	for a, want := range map[string][3]int64{"aa": {2, 2, 2}, "bb": {2, 1, 1}, "cc": {1, 0, 0}, "dd": {1, 1, 1}, "gg": {2, 0, 0}} {
 		if got := rolled(st, a); got != want {
 			t.Errorf("%s: rolled beats/up/identity %v, want %v", a, got, want)
 		}

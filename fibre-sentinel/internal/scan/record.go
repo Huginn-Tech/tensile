@@ -20,10 +20,25 @@ const SchemaVersion = 2
 // rules of celestia-app v12's Fibre client: a blob settled in a block at or
 // above it is read the way that client reads it (probe.Input.CanonicalHost:
 // a registered host the v12 client refuses as not in canonical host:port
-// form is not dialled), a blob settled below it the way the client before it
-// did, for good. A constant of the record: moving it would rewrite how
-// readings already made are judged.
+// form is not dialled; probe.Input.PlaintextFallback: see
+// PlaintextAppVersion), a blob settled below it the way the client before it
+// did, for good. Those rules belong to the v12 Fibre binaries, not to the
+// chain's app version: the app version is the deterministic point at which
+// Tensile switches, because it is on chain for every block and never moves
+// for a reading already made. A constant of the record: moving it would
+// rewrite how readings already made are judged.
 const V12ClientAppVersion = 12
+
+// PlaintextAppVersion is the app version from which a request whose TLS
+// handshake or certificate fails is made once more in plaintext
+// (probe.Input.PlaintextFallback). The plaintext path comes with the v12
+// Fibre binaries: a v12 client connects in plaintext first and never sees the
+// server's certificate (unless the client sets ForceTLS or the server
+// force_tls), and a v12 server takes plaintext and TLS on the same port.
+// Tensile switches to that rule at app version 12, the same point as every
+// other v12 client rule (V12ClientAppVersion). A blob settled below it is
+// read over TLS alone, for good.
+const PlaintextAppVersion = V12ClientAppVersion
 
 // settledUnder is the app version a publication records for its settlement
 // block (Publication.SettlementAppVersion): the block's own from

@@ -11,25 +11,13 @@ import type { Validator } from "@/lib/api";
  */
 
 /**
- * the endpoint's standing for a publisher: reachable with a certificate it accepts; unreachable when it did not
- * answer; wrong certificate (cert) when it answered without TLS or with a certificate that is not this validator's
- * or has lapsed, so a publisher will not upload to it either; none before its first check. Reachability is the API's
- * endpoint_state when it sends one.
+ * the endpoint's standing at its newest check: reachable; unreachable when it did not answer; wrong certificate (cert)
+ * when it answered without showing this validator's certificate (no TLS, another key's, or none) or showed one that has
+ * lapsed, unless, from app version 12, a lapsed one answers in plaintext, as the default client connects: it is then
+ * reachable; none before its first check. The rule is lib/endpoint.ts, which the list and the validator's page read
+ * too; the dial and the map take it from here.
  */
-export type EndpointState = "reachable" | "unreachable" | "cert" | "none";
-type WithState = Validator & { endpoint_state?: "reachable" | "unreachable" | "none" };
-const REJECTED = new Set(["no_tls", "expired", "mismatch"]);
-
-export function endpointState(v: Validator): EndpointState {
-  const s = (v as WithState).endpoint_state;
-  // a registered host this observer has not checked yet is no one's failure
-  const reach: "reachable" | "unreachable" | "none" = s === "reachable" || s === "unreachable" || s === "none" ? s
-    : !v.host || v.reachable == null ? "none" : v.reachable ? "reachable" : "unreachable";
-  return reach === "reachable" && REJECTED.has(v.identity_status) ? "cert" : reach;
-}
-
-/** amber on the dial and the map: a publisher will not upload to it, whichever the reason */
-export const isDown = (s: EndpointState) => s === "unreachable" || s === "cert";
+export { type EndpointState, endpointState, isDown } from "@/lib/endpoint";
 
 export function bondedOf(rows: Validator[]): Validator[] {
   return rows.filter((v) => !v.jailed && (!v.bond_status || v.bond_status === "BOND_STATUS_BONDED"));

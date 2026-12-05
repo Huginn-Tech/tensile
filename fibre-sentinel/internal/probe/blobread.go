@@ -288,12 +288,15 @@ func (b *blobReading) record(a *answer) {
 // client's: it is made whenever the request failed before an answer came
 // back, startBy or not (a request let go before startBy and its re-dial both
 // end well before must_serve_until). It is charged to the ceiling again
-// only when the first try had its session (TLS up), so its shard may have
-// begun to move; that wait is this observer's own, added to the row's load.
-// It goes out under the room the request already holds, the server's
+// only when the first try had its session (TLS up, or for a blob settled
+// from app version 12 its plaintext connection answered), so its shard may
+// have begun to move; that wait is this observer's own, added to the row's
+// load. It goes out under the room the request already holds, the server's
 // connection slot with it (endpoints.go): the first try's connection is
 // closed by then, so the re-dial takes no second slot and never waits for
-// one its own request holds.
+// one its own request holds. The plaintext connection of a try (plaintext.go)
+// is opened inside Run after that try's TLS connection is closed, under the
+// same slot.
 func (b *blobReading) ask(ctx context.Context, v readTarget) *answer {
 	p := b.p
 	a := &answer{t: v}
@@ -322,7 +325,7 @@ func (b *blobReading) ask(ctx context.Context, v readTarget) *answer {
 	m := Run(ctx, in, b.coder, p.cfg.Timeouts)
 	p.reach.note(m)
 	if redials(m) && ctx.Err() == nil {
-		if m.TLS.OK {
+		if m.TLS.OK || m.plaintextAnswered() {
 			waited, ok := p.ceiling.wait(ctx, in.ExpectedShardBytes)
 			if !ok {
 				// Stopped while it waited: the reading writes nothing.

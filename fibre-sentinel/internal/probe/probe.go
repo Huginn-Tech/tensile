@@ -29,6 +29,7 @@ import (
 	tlsverify "github.com/plsgiveup/fibre/fibre-tlsverify"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
@@ -197,9 +198,18 @@ type Input struct {
 	SkipDownload bool
 	// AskReadiness, with SkipDownload, asks the endpoint whether it is ready
 	// to take uploads once its identity is verified (askReadiness), on the
-	// same connection. The reachability heartbeat sets it; the probe
-	// policy's backoff does not.
+	// same connection, or under PlaintextFallback on the plaintext
+	// connection that answered. The reachability heartbeat sets it; the
+	// probe policy's backoff does not.
 	AskReadiness bool
+	// PlaintextFallback: the request runs under the rule of
+	// PlaintextAppVersion: the blob's settlement block, or for a heartbeat
+	// the chain, is at or above it. A request whose TLS handshake or
+	// certificate then fails with TCP connected is made once more on one new
+	// plaintext connection to the same address, as celestia-app's Fibre
+	// client connects from that version (plaintextLeg). False, the request
+	// is the TLS connection alone, as every request before that version.
+	PlaintextFallback bool
 
 	// Shadowers are the other settled promises over this commitment this
 	// prober knows, with the rows each assigns to this validator. Rows that
@@ -421,6 +431,8 @@ func classifyRow(m *Measurement) {
 		RowsSubsetOfOwn:    m.Download.RowsSubsetOfAssignment,
 		IdentityStale:      m.Identity.Stale,
 		PinStale:           m.Observer != nil && m.Observer.PinStale,
+		PlaintextTried:     m.Plaintext != nil && m.Plaintext.Attempted,
+		PlaintextOK:        m.plaintextAnswered(),
 	})
 }
 
@@ -674,6 +686,9 @@ func Run(ctx context.Context, in Input, coder *Coder, to StepTimeouts) (m Measur
 		m.TCP.Detail = clip(strings.Join(tries, "; ")) + "; "
 	}
 	m.TCP.Detail += "-> " + rawConn.RemoteAddr().String()
+	// The address every later layer talks to, and the one a plaintext
+	// connection of this request is opened to (plaintextLeg).
+	addr := rawConn.RemoteAddr().String()
 
 	// ---- L3: TLS handshake and identity, on the connection L4 will use ----
 	// One handshake per probe. The certificate check runs inside it (see
@@ -685,7 +700,9 @@ func Run(ctx context.Context, in Input, coder *Coder, to StepTimeouts) (m Measur
 	// before). A client keeps one connection to a validator for all its
 	// requests; here every request has its own, so the prober holds at most
 	// Config.EndpointConcurrency (12) to one server at a time
-	// (endpoints.go).
+	// (endpoints.go). Under the rule of PlaintextAppVersion a request whose
+	// handshake or certificate failed opens one plaintext connection after
+	// this one is closed (plaintextLeg): still one at a time.
 	hs := newHandshake(in, to)
 	if in.SkipDownload {
 		tc, _ := hs.run(ctx, rawConn)
@@ -695,12 +712,23 @@ func Run(ctx context.Context, in Input, coder *Coder, to StepTimeouts) (m Measur
 		m.TLS, m.Identity = hs.results()
 		if out, raw, failed := hs.failure(); failed {
 			m.Outcome, m.RawError = out, raw
+			// The outcome stays the TLS connection's: REACHABLE keeps
+			// meaning that TLS and the certificate passed. An answer in
+			// plaintext is recorded beside it, and the readiness question,
+			// when asked, rides the plaintext connection that answered.
+			if pc := plaintextLeg(ctx, in, to, &m, out, addr); pc != nil {
+				if in.AskReadiness {
+					m.Readiness = askReadiness(ctx, in.Vantage, pc, plainCreds{}, to.Health)
+				} else {
+					_ = pc.Close()
+				}
+			}
 			return m
 		}
 		// Whatever the readiness answer, the endpoint was reached: it is
 		// recorded beside the outcome, never as it.
 		if in.AskReadiness {
-			m.Readiness = askReadiness(ctx, in.Vantage, tc, to.Health)
+			m.Readiness = askReadiness(ctx, in.Vantage, tc, establishedCreds{tc: tc}, to.Health)
 		} else {
 			_ = tc.Close()
 		}
@@ -714,12 +742,27 @@ func Run(ctx context.Context, in Input, coder *Coder, to StepTimeouts) (m Measur
 	m.TLS, m.Identity = hs.results()
 	if out, raw, failed := hs.failure(); failed {
 		m.Outcome, m.RawError = out, raw
-		return m
+		// Under the rule of PlaintextAppVersion the same DownloadShard is
+		// sent once more on one plaintext connection to the same address,
+		// opened now that the TLS connection is closed (downloadAndVerify
+		// closed it). When the endpoint does not answer in plaintext, or is
+		// not asked, the row is the handshake's, as before. When it answers,
+		// the row's download and outcome are that connection's, whatever it
+		// answered, and TLS and Identity above stay what the first
+		// connection showed.
+		pc := plaintextLeg(ctx, in, to, &m, out, addr)
+		if pc == nil {
+			return m
+		}
+		dl = downloadAndVerify(ctx, in, coder, pc, nil, to.downloadDeadline(in.ExpectedShardBytes))
+		m.novel = dl.novel
+		m.RawError = ""
+	} else {
+		// A download that was refused before any dial (blob version out of
+		// range) leaves the TLS step unattempted; only a completed handshake
+		// is the session the download rode.
+		m.TLS.SharedWithDownload = m.TLS.OK
 	}
-	// A download that was refused before any dial (blob version out of
-	// range) leaves the TLS step unattempted; only a completed handshake
-	// is the session the download rode.
-	m.TLS.SharedWithDownload = m.TLS.OK
 	m.Download = dl.DownloadResult
 	m.Outcome = dl.outcome
 	if dl.rawErr != "" {
@@ -911,6 +954,14 @@ const userAgent = "fibre-sentinel-observer"
 // connections it cannot serve beside one that serves is judged on the
 // first; a client may still read from the second. An answer from the RPC
 // itself is final for the client too: it does not fall back after one.
+//
+// Under the rule of PlaintextAppVersion a request whose handshake or
+// certificate failed is made once more over a plaintext connection
+// (plaintextLeg), and that connection goes to the same address, the one L2
+// settled on, not to the host's next one: the row still describes one
+// endpoint. Then hs is nil and conn is that connection, whose server already
+// answered the plaintext probe: no handshake runs and no certificate is
+// seen, and whatever the RPC answers is the row's.
 func downloadAndVerify(ctx context.Context, in Input, coder *Coder, conn net.Conn, hs *handshake, timeout time.Duration) dlResult {
 	r := dlResult{DownloadResult: DownloadResult{Attempted: true, RowsExpected: in.Target.RowCount, RPC: downloadRPCUnary}}
 	t0 := time.Now()
@@ -924,8 +975,12 @@ func downloadAndVerify(ctx context.Context, in Input, coder *Coder, conn net.Con
 
 	recvLimit := recvLimitFor(in)
 	r.RecvLimit = recvLimit
+	var creds credentials.TransportCredentials = plainCreds{}
+	if hs != nil {
+		creds = &probeCreds{hs: hs, abort: cancel}
+	}
 	cc, err := grpc.NewClient("passthrough:///"+endpoint,
-		grpc.WithTransportCredentials(&probeCreds{hs: hs, abort: cancel}),
+		grpc.WithTransportCredentials(creds),
 		grpc.WithContextDialer(handOff(conn)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(recvLimit)),
 		// The headers and trailers a server may send, its error text among
@@ -985,10 +1040,12 @@ func downloadAndVerify(ctx context.Context, in Input, coder *Coder, conn net.Con
 	}
 	r.DurationMS = sinceMS(t0)
 	if err != nil {
-		if _, _, failed := hs.failure(); failed {
-			// The connection never got past its handshake: no request was
-			// made, and the verdict is the handshake's (Run reads it).
-			return dlResult{}
+		if hs != nil {
+			if _, _, failed := hs.failure(); failed {
+				// The connection never got past its handshake: no request was
+				// made, and the verdict is the handshake's (Run reads it).
+				return dlResult{}
+			}
 		}
 		// The server writes this text: kept to maxRecordedText (wireText).
 		r.Error = wireText(err)

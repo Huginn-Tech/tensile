@@ -38,6 +38,14 @@ package probe
 // holds, after the first try's connection is closed, so it never waits for
 // a slot of its own.
 //
+// The same holds for the plaintext connection a request opens under the
+// rule of app version 12, after its TLS handshake or its certificate failed
+// (plaintext.go): it is opened inside Run, after the TLS connection is
+// closed, under the slot the caller already holds (blobReading.ask for both
+// tries of a request, Prober.attempt for a later attempt). A request has at
+// most one connection open at a time, so the limit covers that connection
+// too and no slot is added for it.
+//
 // The limit is for the connection count alone. A v12 server also refuses,
 // with ResourceExhausted, a request from an address that already has 8
 // being received (fibre/internal/grpc admission.go: admissionPerIP). A

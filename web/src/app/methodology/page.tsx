@@ -7,7 +7,7 @@ import { H2, H3 } from "@/components/RefHeading";
 // The rules version, as verdict.MethodologyVersion in the Go code and
 // methodology_version in /v1/meta and every export manifest. Bumped in the
 // same change as any rule that can move a figure.
-const METHODOLOGY_VERSION = "2026-12-02";
+const METHODOLOGY_VERSION = "2026-12-05";
 
 export const metadata = { title: `Methodology · ${SITE_NAME} · Celestia Fibre` };
 
@@ -126,7 +126,7 @@ export default function Methodology() {
             <div role="listitem">
               <p className="ref-scope-k"><b>Endpoint checks</b><span>every five minutes · two locations</span></p>
               <div className="ref-scope-v">
-                <p>Every bonded validator&rsquo;s registered Fibre endpoint is checked for DNS, TCP, a TLS 1.3 handshake and a certificate signed by the validator&rsquo;s consensus key. No blob data is asked for.</p>
+                <p>Every bonded validator&rsquo;s registered Fibre endpoint is checked for DNS, TCP, a TLS 1.3 handshake and a certificate signed by the validator&rsquo;s consensus key. From app version 12 an endpoint that fails the handshake or the certificate is asked once more in plaintext, the way a v12 Fibre client connects. No blob data is asked for.</p>
                 <p className="ref-scope-g"><a href="#reachability">Reachability</a><a href="#endpoint-checks">TLS identity</a><a href="#readiness">Upload readiness</a></p>
               </div>
             </div>
@@ -225,16 +225,16 @@ export default function Methodology() {
             <p>Beside it, the network median: the median of the validators&rsquo; own rates, over those with at least 20 decided shards.</p>
           </Def>
 
-          <Def id="reachability" name="Reachability" say="The share of endpoint checks in the period that completed a TLS handshake with the validator’s registered Fibre endpoint, with a certificate the validator’s consensus key endorsed.">
-            <Formula note="a check every five minutes">handshakes with its certificate / checks</Formula>
+          <Def id="reachability" name="Reachability" say="The share of endpoint checks in the period that the validator’s registered Fibre endpoint answered: a TLS handshake with a certificate the validator’s consensus key endorsed or, from app version 12, plaintext.">
+            <Formula note="a check every five minutes">answered checks / checks</Formula>
             <Rules rows={[
               ["Counts", "Every check from the main location, failed ones included. A failed check counts as reached when the main location reaches the same endpoint again within a minute, on the same UTC day."],
               ["Not counted", "Checks from the second location, and a check that failed before it left Tensile."],
             ]} />
-            <p>A handshake that shows another key&rsquo;s certificate, or one whose endorsement has lapsed, counts as not reached: a publisher rejects it as surely as no answer.</p>
+            <p>Before app version 12 a handshake that shows another key&rsquo;s certificate, or one whose endorsement has lapsed, counts as not reached. From app version 12 the default client connects in plaintext, so such a check counts as reached when the endpoint answers in plaintext, and as not reached when it does not.</p>
             <p>A check asks for no blob data, so reachability says nothing about serving rows, and it is not signing uptime.</p>
             <p id="reachable-now">The status shown now, reachable or unreachable, is the newest check, with two allowances. One failed check after a success still shows reachable; two in a row show unreachable. An endpoint the main location cannot reach shows reachable when the second location completed a handshake with it in the last 15 minutes. Neither allowance changes the percentage.</p>
-            <p id="wrong-certificate">An endpoint whose newest check answered without TLS, or with a certificate that is not this validator&rsquo;s or has lapsed, shows as a wrong certificate, in amber like an unreachable one, on the map, the providers dial and the validators&rsquo; filter.</p>
+            <p id="wrong-certificate">An endpoint whose newest check did not show this validator&rsquo;s certificate (another key&rsquo;s, or none), or from app version 12 answered only in plaintext, shows as a wrong certificate, in amber like an unreachable one, on the map, the providers dial and the validators&rsquo; filter. So does one whose certificate has lapsed, unless from app version 12 it answers in plaintext: it then shows as reachable with an amber dot, because a client that requires TLS is still refused.</p>
           </Def>
 
           <Def id="throughput" name="Throughput" say="The median download speed of the validator’s served shards of 2 MiB or more.">
@@ -263,7 +263,7 @@ export default function Methodology() {
           <p className="ref-lead">Blob readings ask validators for rows; endpoint checks only open a connection. The two run independently.</p>
 
           <Def id="reading" aliases={["probe", "schedule"]} name="When a blob is read" say="Once, 10 minutes before its retention window ends.">
-            <p>Every validator that endorsed the blob is asked for its own rows the way celestia-app&rsquo;s Fibre client asks for a shard: in the client&rsquo;s order, 15 s per request with one re-dial. Every row that comes back is verified against the blob commitment. Validators that did not endorse owe nothing and are not asked. Every request stays on record.</p>
+            <p>Every validator that endorsed the blob is asked for its own rows the way celestia-app&rsquo;s Fibre client asks for a shard: in the client&rsquo;s order, 15 s per request with one re-dial. Every row that comes back is verified against the blob commitment. Validators that did not endorse owe nothing and are not asked. Every request stays on record. For a blob settled from app version 12, a request whose TLS handshake or certificate fails is made once more in plaintext on a new connection to the same address, as the default client connects, and the row is the answer of the path that answered.</p>
             <p>A host name with several addresses is connected to as the client connects: the next address is tried 250 ms after the last, or at once when it fails, and the first to connect is used. One dead address does not fail the request.</p>
             <More summary="Timing limits">
               <p>A blob whose window, counted from its settlement, is 10 minutes or shorter is read half way through it. No request starts later than a minute before <code>must_serve_until</code>.</p>
@@ -273,7 +273,7 @@ export default function Methodology() {
           <Def id="re-asks" aliases={["load-on-validators"]} name="Asked again" say={<>A validator whose answer did not serve is asked again, up to two more times, 90 s after its last answer, while more than a minute remains before <code>must_serve_until</code>.</>}>
             <p>Each answer is a row of its own; the last carries the result and its reason. An attempt the validator&rsquo;s own time leaves no room for is not owed. A validator is asked only about the blobs it endorsed: once per blob, and at most twice more.</p>
             <More summary="One failure, several waiting attempts">
-              <p>A later attempt that fails before the validator&rsquo;s identity is verified (no such host, a connection refused, timed out or unroutable, a failed handshake or certificate) also answers that validator&rsquo;s other attempts waiting at the same host. Each gets a row of its own that names the request it repeats.</p>
+              <p>A later attempt that fails before the validator&rsquo;s identity is verified (no such host, a connection refused, timed out or unroutable, a failed handshake or certificate with no plaintext answer) also answers that validator&rsquo;s other attempts waiting at the same host. Each gets a row of its own that names the request it repeats.</p>
             </More>
           </Def>
 
@@ -292,22 +292,22 @@ export default function Methodology() {
             </More>
           </Def>
 
-          <Def id="endpoint-checks" name="Endpoint checks" say="Every five minutes, the registered Fibre endpoint of each bonded validator gets DNS, TCP, a TLS 1.3 handshake and a check that its certificate is signed by the validator’s consensus key. An endpoint newly registered, or moved to another host, gets its first check within about a minute. One that could not be reached is tried again every half minute; only the try that reaches it is recorded, and it then sits out its next five-minute check, so every endpoint is counted the same number of times. A validator that is jailed or not bonded has no endpoint check and is left out of the validator list until it is bonded again. A search of the list still finds it, the list’s filter shows those with a record in the selected period, and the validator’s own page keeps its record.">
+          <Def id="endpoint-checks" name="Endpoint checks" say="Every five minutes, the registered Fibre endpoint of each bonded validator gets DNS, TCP, a TLS 1.3 handshake and a check that its certificate is signed by the validator’s consensus key. An endpoint newly registered, or moved to another host, gets its first check within about a minute. One that could not be reached is tried again every half minute; only the try that reaches it is recorded, and it then sits out its next five-minute check, so every endpoint is counted the same number of times. From app version 12, a check whose handshake or certificate fails asks once more in plaintext. A validator that is jailed or not bonded has no endpoint check and is left out of the validator list until it is bonded again. A search of the list still finds it, the list’s filter shows those with a record in the selected period, and the validator’s own page keeps its record.">
             <p>No blob data is asked for. The checks give <a href="#reachability">Reachability</a> and the validator&rsquo;s TLS identity:</p>
             <Rules rows={[
               ["verified", "The certificate is signed by this validator’s consensus key."],
               ["expired", "The right key signed it, outside its validity window."],
-              ["not this validator’s key", "Signed by another key: no client downloads from this endpoint."],
+              ["not this validator’s key", "Signed by another key: a client that requires TLS refuses it."],
               ["no TLS", "The TLS handshake did not complete."],
             ]} />
           </Def>
 
-          <Def id="readiness" name="Upload readiness" say="Once a check has verified the validator’s identity, it asks on the same connection whether the Fibre server is ready to take uploads: the standard gRPC health check, which celestia-app’s Fibre server answers from v10.5 on.">
+          <Def id="readiness" name="Upload readiness" say="Once a check has verified the validator’s identity, or from app version 12 reached it in plaintext with a certificate that has only lapsed, it asks on the same connection whether the Fibre server is ready to take uploads: the standard gRPC health check, which celestia-app’s Fibre server answers from v10.5 on.">
             <p>The answer is the server&rsquo;s own and enters no percentage: Reachability and the service rate stay as they are, and Endpoint now keeps showing whether the server is reachable. In the validator list&rsquo;s Upload readiness column:</p>
             <Rules rows={[
               ["Ready", "The server reports that all of its own checks pass: app node, Fibre module, signer, active set, provider registration and store."],
               ["Not ready", "The server reported at least one of those checks failing, in two checks in a row. The answer does not say which; the operator’s log does. Uploads to it may fail. It still counts as reachable. On the map and the providers dial it is shown in amber, like an unreachable host or one with a wrong certificate, and the answer does not enter the Reachability percentage."],
-              ["—", "No answer to show: the server does not answer the question, as one before v10.5 does not; or the newest check could not ask it; or the server answered not ready once; or the endpoint is not reachable. The reason is on hover."],
+              ["—", "No answer to show: the server does not answer the question, as one before v10.5 does not; or the newest check could not ask it; or the server answered not ready once; or the endpoint is not reachable, or it did not show this validator’s key. The reason is on hover."],
             ]} />
           </Def>
 

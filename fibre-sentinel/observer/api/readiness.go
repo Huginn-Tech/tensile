@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strconv"
 
@@ -40,17 +41,22 @@ func readinessRowsSQL(asOf string) string {
 	if asOf != "" {
 		pin = ` AND +q.started_at <= ?`
 	}
-	return `SELECT q.started_at, q.tls_ok, q.identity_ok, q.raw_json FROM reachability q
+	return `SELECT q.started_at, q.tls_ok, q.identity_ok, q.identity_reason, q.plaintext_ok, q.raw_json FROM reachability q
 		WHERE q.validator_address = ? AND q.outcome <> 'PROBE_ERROR' AND +q.validator_host = ? AND +q.vantage = ?` + pin + `
 		ORDER BY q.rowid DESC LIMIT ` + strconv.Itoa(readinessDepth)
 }
 
 // readinessAnswer is one heartbeat's part in an endpoint's readiness: when
-// it ran, whether it verified the identity, and the answer it got (a
-// probe.Readiness* status), empty when it asked nothing: its identity was
-// not verified, or it ran before the question was asked.
+// it ran, whether its answer speaks for this validator, and the answer it
+// got (a probe.Readiness* status), empty when it asked nothing or its answer
+// is not read: its identity was not verified, or it ran before the question
+// was asked.
 type readinessAnswer struct {
-	at       string
+	at string
+	// verified: the answer speaks for this validator. The heartbeat
+	// verified the identity, or, from app version 12, was answered in
+	// plaintext beside a certificate that has only lapsed (the right key,
+	// its validity window off: lapsedReason).
 	verified bool
 	status   string
 }
@@ -164,11 +170,13 @@ func (s *Server) readinessNow(ctx context.Context, addr, host, asOf string) (rea
 	for rows.Next() {
 		var h heartbeat
 		var tls, id int
-		if err := rows.Scan(&h.a.at, &tls, &id, &h.raw); err != nil {
+		var reason string
+		var pt sql.NullInt64
+		if err := rows.Scan(&h.a.at, &tls, &id, &reason, &pt, &h.raw); err != nil {
 			rows.Close()
 			return readiness{}, err
 		}
-		h.a.verified = tls == 1 && id == 1
+		h.a.verified = (tls == 1 && id == 1) || (pt.Valid && pt.Int64 == 1 && lapsedReason(reason))
 		hbs = append(hbs, h)
 	}
 	rows.Close()

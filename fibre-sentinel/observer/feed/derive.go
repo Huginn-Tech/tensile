@@ -11,11 +11,12 @@ import (
 type Beat struct {
 	At        time.Time
 	Host      string
-	Reachable bool // TCP and TLS completed
+	Reachable bool // TCP, and TLS or a plaintext answer
 	// Identity is the consensus-key verdict on a reachable beat:
 	// "verified", "expired", "mismatch" or "" (not judged: an older row, or
 	// a handshake that stopped before the check). Ignored when unreachable.
-	Identity string
+	Identity  string
+	Plaintext bool // the check answered in plaintext (app version 12)
 }
 
 // Event kinds the transition walk produces.
@@ -39,7 +40,8 @@ type Event struct {
 	// is then not known.
 	Since time.Time
 	// Beats is how many consecutive beats confirmed the change.
-	Beats int
+	Beats     int
+	Plaintext bool // the first beat of the confirming run answered in plaintext
 }
 
 // MaxBeatGap is the longest pause between two beats that still counts as
@@ -59,7 +61,9 @@ const MaxBeatGap = 20 * time.Minute
 // keeps a single dropped handshake (half of every path is this observer's
 // own) out of anyone's feed reader. The event is dated at the first beat of
 // the confirming run, which is when the state actually changed; that date is
-// also what the entry's ID is built from, so it is stable across polls.
+// also what the entry's ID is built from, so it is stable across polls. The
+// event carries whether that first beat answered in plaintext, which words
+// the entry and is no part of its ID.
 //
 // The state at the start of the input is taken as the baseline, not
 // reported: a validator that was already down when the window opened has
@@ -77,6 +81,7 @@ func Transitions(beats []Beat, n int) []Event {
 	runLen, runState := 0, unknown
 	var downSince, prevAt, gapAt time.Time
 	var runHost string
+	var runPlain bool
 	for _, b := range beats {
 		if !prevAt.IsZero() && b.At.Sub(prevAt) > MaxBeatGap {
 			gapAt = b.At
@@ -87,7 +92,7 @@ func Transitions(beats []Beat, n int) []Event {
 			s = up
 		}
 		if s != runState {
-			runState, runLen, runStart, runHost = s, 0, b.At, b.Host
+			runState, runLen, runStart, runHost, runPlain = s, 0, b.At, b.Host, b.Plaintext
 		}
 		runLen++
 		if s == state || runLen < n {
@@ -97,14 +102,14 @@ func Transitions(beats []Beat, n int) []Event {
 		case state == unknown:
 			// baseline, not an event
 		case s == down:
-			out = append(out, Event{Kind: KindUnreachable, At: runStart, Host: runHost, Beats: runLen})
+			out = append(out, Event{Kind: KindUnreachable, At: runStart, Host: runHost, Beats: runLen, Plaintext: runPlain})
 			downSince = runStart
 		case s == up:
 			since := downSince
 			if gapAt.After(since) && !gapAt.After(runStart) {
 				since = time.Time{} // not watched throughout
 			}
-			out = append(out, Event{Kind: KindRecovered, At: runStart, Host: runHost, Since: since, Beats: runLen})
+			out = append(out, Event{Kind: KindRecovered, At: runStart, Host: runHost, Since: since, Beats: runLen, Plaintext: runPlain})
 		}
 		state = s
 	}
@@ -116,6 +121,7 @@ func Transitions(beats []Beat, n int) []Event {
 	var idRunStart, idSince time.Time
 	idRunLen, idRun := 0, ""
 	var idHost string
+	var idRunPlain bool
 	prevAt, gapAt = time.Time{}, time.Time{}
 	for _, b := range beats {
 		if !prevAt.IsZero() && b.At.Sub(prevAt) > MaxBeatGap {
@@ -126,7 +132,7 @@ func Transitions(beats []Beat, n int) []Event {
 			continue
 		}
 		if b.Identity != idRun {
-			idRun, idRunLen, idRunStart, idHost = b.Identity, 0, b.At, b.Host
+			idRun, idRunLen, idRunStart, idHost, idRunPlain = b.Identity, 0, b.At, b.Host, b.Plaintext
 		}
 		idRunLen++
 		if b.Identity == idState || idRunLen < n {
@@ -140,11 +146,11 @@ func Transitions(beats []Beat, n int) []Event {
 			if gapAt.After(since) && !gapAt.After(idRunStart) {
 				since = time.Time{} // not watched throughout
 			}
-			out = append(out, Event{Kind: KindIdentityRestored, At: idRunStart, Host: idHost, Since: since, Beats: idRunLen})
+			out = append(out, Event{Kind: KindIdentityRestored, At: idRunStart, Host: idHost, Since: since, Beats: idRunLen, Plaintext: idRunPlain})
 		default:
 			// verified -> problem, or one problem turning into another
 			// (expired -> mismatch is a new fact worth an entry).
-			out = append(out, Event{Kind: KindIdentityProblem, At: idRunStart, Host: idHost, Identity: b.Identity, Beats: idRunLen})
+			out = append(out, Event{Kind: KindIdentityProblem, At: idRunStart, Host: idHost, Identity: b.Identity, Beats: idRunLen, Plaintext: idRunPlain})
 			if idState == "verified" {
 				idSince = idRunStart
 			}

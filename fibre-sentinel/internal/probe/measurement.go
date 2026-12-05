@@ -117,8 +117,19 @@ type Measurement struct {
 	Download DownloadResult `json:"download"`
 	// Readiness is what the endpoint said when asked whether it is ready to
 	// take uploads (Input.AskReadiness): on reachability rows whose identity
-	// was verified, nil on every other row. Additive, omitempty.
+	// was verified and, from PlaintextAppVersion, on those whose plaintext
+	// connection answered (asked on that connection); nil on every other
+	// row. Additive, omitempty.
 	Readiness *ReadinessResult `json:"readiness,omitempty"`
+	// Plaintext is the one plaintext connection the request opened after its
+	// TLS handshake or its certificate failed (Input.PlaintextFallback, from
+	// PlaintextAppVersion on); nil on every other row, which is every row of
+	// a request made under the earlier rule, and every row whose TLS and
+	// certificate passed. On a row of a reading whose plaintext connection
+	// answered, the download and the outcome are that connection's, and TLS
+	// and Identity stay what the first connection showed. Additive,
+	// omitempty.
+	Plaintext *PlaintextResult `json:"plaintext,omitempty"`
 
 	// verdict
 	Phase Phase `json:"phase"` // from StartedAt
@@ -182,6 +193,28 @@ type Measurement struct {
 	// Neither is recorded: the row's text says what was decided and why.
 	resolverFailed  bool
 	unreachFamilies []string
+}
+
+// PlaintextResult is the one plaintext connection a request opens, from
+// PlaintextAppVersion on, after its TLS handshake or its certificate failed
+// with TCP connected (Measurement.Plaintext): a new connection to the same
+// address, opened once the first is closed, on which the HTTP/2 preface is
+// written in clear and the server's first frame awaited, as celestia-app's
+// Fibre client probes a server from that version (plaintext.go).
+type PlaintextResult struct {
+	Attempted bool `json:"attempted"`
+	// OK: a non-ACK SETTINGS frame on stream 0 came back in time, so the
+	// endpoint answers a client that connects in plaintext.
+	OK bool `json:"ok"`
+	// DurationMS is the connect and the wait for that frame.
+	DurationMS int64  `json:"duration_ms"`
+	Error      string `json:"error,omitempty"`
+}
+
+// plaintextAnswered reports whether the row's plaintext connection was
+// opened and answered.
+func (m Measurement) plaintextAnswered() bool {
+	return m.Plaintext != nil && m.Plaintext.OK
 }
 
 // LoadInfo is this observer's load at the moment a request was let go

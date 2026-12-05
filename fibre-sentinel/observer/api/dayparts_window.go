@@ -40,6 +40,7 @@ type rowAcc struct {
 	latH, tputH *hist
 	beats, up   int64
 	identUp     int64
+	answered    int64
 	lastDown    string
 	lastUp      string
 }
@@ -80,6 +81,7 @@ func (a *rowAcc) addCounts(p *rowPart) {
 	a.beats += p.Beats
 	a.up += p.Up
 	a.identUp += p.IdentUp
+	a.answered += p.Answered
 	a.lastDown = maxString(a.lastDown, p.LastDown)
 	a.lastUp = maxString(a.lastUp, p.LastUp)
 }
@@ -483,13 +485,14 @@ func (s *Server) rowSpanParts(ctx context.Context, q store.Querier, lo, hi, only
 	}
 	if err := each(valBeatsSQL(filter), args(lo, hi, s.vantage), func(r *sql.Rows) error {
 		var addr string
-		var seen, up, ident int64
+		var seen, up, ident, answered int64
 		var lastDown, lastUp sql.NullString
-		if err := r.Scan(&addr, &seen, &up, &ident, &lastDown, &lastUp); err != nil {
+		if err := r.Scan(&addr, &seen, &up, &ident, &lastDown, &lastUp, &answered); err != nil {
 			return err
 		}
 		p := get(addr)
 		p.Beats, p.Up, p.IdentUp, p.LastDown, p.LastUp = seen, up, ident, lastDown.String, lastUp.String
+		p.Answered = answered
 		return nil
 	}); err != nil {
 		return nil, err
@@ -512,6 +515,7 @@ type netRows struct {
 	lat        hist
 	beats, up  int64
 	identUp    int64
+	answered   int64
 	validators map[string]bool
 }
 
@@ -537,6 +541,7 @@ func netRowsOf(m map[string]*rowAcc, ex excludeSet, lat hist) netRows {
 		n.beats += a.beats
 		n.up += a.up
 		n.identUp += a.identUp
+		n.answered += a.answered
 	}
 	return n
 }
@@ -1107,9 +1112,10 @@ func (a *rowAcc) fill(v *validatorRow) {
 		}
 	}
 	if a.beats > 0 {
-		// reached: TLS completed with a certificate its consensus key
-		// endorsed, at the check or within a minute of it (valBeatsSQL)
-		v.Reachability = rate(a.identUp, a.beats)
+		// answered: TLS with a certificate its consensus key endorsed, or
+		// from app version 12 a plaintext answer, at the check or within a
+		// minute of it (valBeatsSQL)
+		v.Reachability = rate(a.answered, a.beats)
 		v.IdentityValid = rate(a.identUp, a.up)
 		if a.lastDown != "" {
 			at := a.lastDown

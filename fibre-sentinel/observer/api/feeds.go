@@ -15,10 +15,13 @@ package api
 //     endpoint poll saw it (endpoints). There is no unregister message on
 //     chain, so "left the list" is jailing, unbonding or the like, and the
 //     entry says the registration itself remains;
-//   - the first heartbeat that completed a TLS handshake;
+//   - the first heartbeat that completed a TLS handshake or, from app
+//     version 12, was answered in plaintext;
 //   - becoming unreachable after feedConfirmBeats consecutive failed
 //     heartbeats, and recovering; the certificate stopping being endorsed
-//     by the validator's key (expired, or not its key) and being put right;
+//     by the validator's key (expired, or not its key) and being put right.
+//     From app version 12 a heartbeat answered in plaintext is not a failed
+//     one, and an entry about one says so;
 //   - the first reading on record that counts as not served
 //     (rollup.CountedClass: at a full reading, none of its answers served;
 //     before it, its rows did not come back, and the blob was Unavailable).
@@ -35,6 +38,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -508,10 +512,14 @@ func (s *Server) validatorFeed(ctx context.Context, addr, authority string, now 
 	}
 	es = append(es, bl...)
 
-	// First completed handshake on record.
+	// First heartbeat on record that reached the endpoint: a completed
+	// handshake or, from app version 12, a plaintext answer.
 	var first string
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MIN(started_at), '') FROM reachability
-		WHERE validator_address = ? AND tcp_ok = 1 AND tls_ok = 1 AND outcome <> 'PROBE_ERROR' AND +vantage = ?`, addr, s.vantage).Scan(&first); err != nil {
+	var firstPlain, firstTLS int
+	err = db.QueryRowContext(ctx, `SELECT started_at, COALESCE(plaintext_ok,0), tls_ok FROM reachability
+		WHERE validator_address = ? AND tcp_ok = 1 AND (tls_ok = 1 OR COALESCE(plaintext_ok,0) = 1) AND outcome <> 'PROBE_ERROR' AND +vantage = ?
+		ORDER BY started_at LIMIT 1`, addr, s.vantage).Scan(&first, &firstPlain, &firstTLS)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, err
 	}
 	if first != "" {
@@ -519,9 +527,13 @@ func (s *Server) validatorFeed(ctx context.Context, addr, authority string, now 
 		// No time in the ID: there is only ever one first. (Past the raw
 		// retention the earliest row moves, but that is ninety days back,
 		// long outside the feed's thirty.)
+		summary := "The first heartbeat on record that completed a TLS handshake with this validator's registered Fibre host."
+		if firstTLS != 1 && firstPlain == 1 {
+			summary = "The first heartbeat on record that this validator's registered Fibre host answered."
+		}
 		es = append(es, feed.Entry{ID: id("first-reachable"), Kind: "first-reachable", At: at, Link: link,
 			Title:   name + ": Fibre endpoint reachable for the first time",
-			Summary: "The first heartbeat on record that completed a TLS handshake with this validator's registered Fibre host."})
+			Summary: summary})
 	}
 
 	// Reachability and identity transitions over the feed's span, with a
@@ -529,7 +541,7 @@ func (s *Server) validatorFeed(ctx context.Context, addr, authority string, now 
 	// change and not the starting state.
 	// This observer's own heartbeats, as the entries say: another vantage's
 	// rows interleaved here would read as flapping.
-	rows, err := db.QueryContext(ctx, `SELECT started_at, validator_host, tcp_ok, tls_ok, identity_ok, identity_reason
+	rows, err := db.QueryContext(ctx, `SELECT started_at, validator_host, tcp_ok, tls_ok, identity_ok, identity_reason, plaintext_ok
 		FROM reachability WHERE validator_address = ? AND started_at >= ? AND outcome <> 'PROBE_ERROR' AND +vantage = ?
 		ORDER BY started_at`, addr, store.TS(now.Add(-feed.MaxAge-24*time.Hour)), s.vantage)
 	if err != nil {
@@ -539,17 +551,24 @@ func (s *Server) validatorFeed(ctx context.Context, addr, authority string, now 
 	for rows.Next() {
 		var at, host, reason string
 		var tcp, tls, idok int
-		if err := rows.Scan(&at, &host, &tcp, &tls, &idok, &reason); err != nil {
+		var pt sql.NullInt64
+		if err := rows.Scan(&at, &host, &tcp, &tls, &idok, &reason, &pt); err != nil {
 			rows.Close()
 			return nil, 0, err
 		}
+		// Each beat as reachabilityNow reads its row: reachable on TLS or,
+		// from app version 12, on a plaintext answer. One answered in
+		// plaintext alone showed no certificate, so its identity is not
+		// judged (identityStatus says no_tls, which is dropped below).
 		st := reachState{tcpOK: tcp == 1, tlsOK: tls == 1, identityOK: idok == 1, identityReason: reason}
-		st.reachable = st.tcpOK && st.tlsOK
+		st.plaintextTried, st.plaintextOK = pt.Valid, pt.Valid && pt.Int64 == 1
+		st.reachable = st.tcpOK && (st.tlsOK || st.plaintextOK)
+		st.plainOnly = st.plaintextOK && !st.tlsOK
 		idw := identityStatus(&st)
 		if idw != "verified" && idw != "expired" && idw != "mismatch" {
 			idw = "" // not judged
 		}
-		beats = append(beats, feed.Beat{At: parseTS(at), Host: host, Reachable: st.reachable, Identity: idw})
+		beats = append(beats, feed.Beat{At: parseTS(at), Host: host, Reachable: st.reachable, Identity: idw, Plaintext: st.plaintextOK})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -565,17 +584,26 @@ func (s *Server) validatorFeed(ctx context.Context, addr, authority string, now 
 		case feed.KindRecovered:
 			e.Title = name + ": Fibre endpoint reachable again"
 			e.Summary = fmt.Sprintf("%s completed TLS handshakes again from %s", ev.Host, ev.At.Format(time.RFC3339))
+			if ev.Plaintext {
+				e.Summary = fmt.Sprintf("%s answered again from %s", ev.Host, ev.At.Format(time.RFC3339))
+			}
 			if !ev.Since.IsZero() {
 				e.Summary += fmt.Sprintf(", after %s unreachable", feed.Span(ev.At.Sub(ev.Since)))
 			}
 			e.Summary += "."
 		case feed.KindIdentityProblem:
+			// The endpoint also answered in plaintext (app version 12): only
+			// a client that requires TLS refuses the certificate.
+			refuse := "A client will refuse it."
+			if ev.Plaintext {
+				refuse = "A client that requires TLS will refuse it."
+			}
 			if ev.Identity == "expired" {
 				e.Title = name + ": Fibre certificate endorsement expired"
-				e.Summary = fmt.Sprintf("%s answered with a certificate whose endorsement by the validator's consensus key has lapsed, from %s. A client will refuse it.", ev.Host, ev.At.Format(time.RFC3339))
+				e.Summary = fmt.Sprintf("%s answered with a certificate whose endorsement by the validator's consensus key has lapsed, from %s. %s", ev.Host, ev.At.Format(time.RFC3339), refuse)
 			} else {
 				e.Title = name + ": Fibre certificate not endorsed by this validator's key"
-				e.Summary = fmt.Sprintf("%s answered with a certificate this validator's consensus key does not endorse, from %s. A client will refuse it.", ev.Host, ev.At.Format(time.RFC3339))
+				e.Summary = fmt.Sprintf("%s answered with a certificate this validator's consensus key does not endorse, from %s. %s", ev.Host, ev.At.Format(time.RFC3339), refuse)
 			}
 		case feed.KindIdentityRestored:
 			e.Title = name + ": Fibre certificate endorsed again"

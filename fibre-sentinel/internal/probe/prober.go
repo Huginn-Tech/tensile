@@ -991,15 +991,21 @@ func (p *Prober) finish(b *blobReading) {
 }
 
 // canonicalHost reports whether a blob is read under the rules of
-// celestia-app v12's Fibre client (Input.CanonicalHost): settled at
-// V12ClientAppVersion or above. One settled below it is read under the
-// earlier client's, whenever it is read.
+// celestia-app v12's Fibre client (Input.CanonicalHost, and with it
+// Input.PlaintextFallback): settled at V12ClientAppVersion or above. One
+// settled below it is read under the earlier client's, whenever it is read.
 func canonicalHost(pub scan.Publication) bool {
 	return pub.SettlementAppVersion >= scan.V12ClientAppVersion
 }
 
 // inputFor is one request's input: the Fibre client's rules, the blob's
-// shared verifier.
+// shared verifier, and, for a blob settled at or above PlaintextAppVersion,
+// the plaintext connection after a failed handshake or certificate. The
+// switch is the blob's own settlement block (scan.Publication), never the
+// chain's version when the request is made: a blob settled below it is read
+// over TLS alone for good. The plaintext path
+// comes with the v12 Fibre binaries; app version 12 is the point at which
+// Tensile reads under it.
 func (p *Prober) inputFor(pub scan.Publication, t Target, pt SchedulePoint, commitment [32]byte, rec ShardVerifier, shadowGap string) Input {
 	return Input{
 		Vantage:             p.cfg.Vantage,
@@ -1022,6 +1028,7 @@ func (p *Prober) inputFor(pub scan.Publication, t Target, pt SchedulePoint, comm
 		Shadowers:           p.feed.shadowersFor(pub.PromiseHash, pub.Promise.Commitment, t.AddressHex),
 		ShadowGap:           shadowGap,
 		Observer:            p.observerInfo(),
+		PlaintextFallback:   pub.SettlementAppVersion >= PlaintextAppVersion,
 		ClientRules:         true,
 		RequestTimeout:      p.cfg.Timeouts.Download,
 		Verifier:            rec,
