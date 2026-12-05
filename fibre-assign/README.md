@@ -73,8 +73,8 @@ distributions, blob-v0 parameters and randomised `(K, N, MinRowsPerValidator,
 LivenessThreshold)` — through **both** this package and celestia-app's real
 `validator.Set.Assign`, asserting the two `ShardMap`s are **bit-identical**
 (same validators, same row slices, same order). Plus the called-out edge shapes
-and shuffled input order. `reftest/go.mod` pins celestia-app to `v11.0.0-mocha`, the
-tag for commit `58be8ae90d00518800df5506b3a1e988f009c1c6`, and repeats
+and shuffled input order. `reftest/go.mod` pins celestia-app to `v12.0.0-corto`, the
+tag for commit `dace3e3aeecef1c857ce02d3f51198812a1dacfb`, and repeats
 its `replace` block (Go does not apply a dependency's replaces).
 
 CI runs both on every push (`fibre-assign` with `-race`, `fibre-assign-reftest`
@@ -129,10 +129,11 @@ err = m.Verify(targetAddr, returnedRowIndices) // nil / "expected N" / "not assi
 
 `Assign` returns an empty map (nil error) for degenerate inputs (empty set,
 `TotalRows == 0`, `MinRowsPerValidator == 0`), and a `*ParamsError` /
-`*DuplicateAddressError` / `*OverflowError` otherwise. The reference wraps int64
-overflow silently; this package refuses it, because a wrapped count blames the
-wrong validator — unreachable with realistic staking-reduced voting power, but a
-refusal is safer than a wrong answer.
+`*DuplicateAddressError` / `*OverflowError` otherwise. The reference wrapped int64
+overflow silently through v11 and is exact from v12 (big.Int); this package
+refuses the range where the two differ, so records stay reproducible under both,
+and a wrapped count would blame the wrong validator — unreachable with realistic
+staking-reduced voting power, but a refusal is safer than a wrong answer.
 
 ## License
 

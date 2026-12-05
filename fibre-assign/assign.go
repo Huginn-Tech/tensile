@@ -111,8 +111,10 @@ func shuffledIndices(commitment [32]byte, totalRows int) []int {
 //	rows = ceil(num / den)
 //	return clamp(rows, MinRowsPerValidator, OriginalRows)
 //
-// Returns an *OverflowError if num would overflow int64 (the reference wraps
-// silently). totalVotingPower must be positive.
+// Returns an *OverflowError if num would overflow int64 (the reference wrapped
+// silently through v11 and is exact, in big.Int, from v12; refusing the range
+// where the two differ keeps records reproducible under both).
+// totalVotingPower must be positive.
 func AssignedRows(votingPower, totalVotingPower int64, params ProtocolParams) (int, error) {
 	if err := params.Validate(); err != nil {
 		return 0, err

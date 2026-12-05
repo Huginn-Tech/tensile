@@ -4,7 +4,18 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"strings"
+
+	cmted25519 "github.com/cometbft/cometbft/crypto/ed25519"
 )
+
+// zip215AppVersion is the app version from which the chain verifies a
+// promise's validator signatures under ZIP-215 (celestia-app v12
+// fibre/validator/signature_set.go and x/fibre/keeper/preverify.go, through
+// CometBFT's ed25519.PubKey.VerifySignature), which accepts strictly more
+// signatures than crypto/ed25519. Through app version 11 the chain used
+// crypto/ed25519, and a block keeps the rule it settled under, so a rescan of
+// an older block attests the same validators as before.
+const zip215AppVersion = 12
 
 // Attestation records which validators the settled promise proves stored the
 // blob's shards, established by verifying the message's signatures rather than
@@ -72,7 +83,11 @@ func (a Attestation) Has(consAddrHex string) bool {
 // have nil entries"). That is only a hint. When it fails the entry is tried
 // against every remaining validator, so a mismatch between the observer's
 // ordering and the publisher's costs time, never correctness.
-func verifyAttestations(signBytes []byte, sigs [][]byte, members []ValSetMember) Attestation {
+//
+// appVersion is the settlement block's: from zip215AppVersion a signature is
+// verified under ZIP-215, as the chain does, else with crypto/ed25519. Honest
+// signatures verify under both; only a crafted one tells them apart.
+func verifyAttestations(appVersion uint64, signBytes []byte, sigs [][]byte, members []ValSetMember) Attestation {
 	a := Attestation{Attested: map[string]bool{}}
 	for _, m := range members {
 		a.TotalPower += m.VotingPower
@@ -85,6 +100,9 @@ func verifyAttestations(signBytes []byte, sigs [][]byte, members []ValSetMember)
 	verifies := func(m ValSetMember, sig []byte) bool {
 		if len(m.PubKey) != ed25519.PublicKeySize {
 			return false
+		}
+		if appVersion >= zip215AppVersion {
+			return cmted25519.PubKey(m.PubKey).VerifySignature(signBytes, sig)
 		}
 		return ed25519.Verify(ed25519.PublicKey(m.PubKey), signBytes, sig)
 	}

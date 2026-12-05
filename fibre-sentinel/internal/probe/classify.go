@@ -57,7 +57,19 @@ const (
 	// OutcomeNoHost: the validator has no fibre host registered in x/valaddr,
 	// so nobody can fetch its rows.
 	OutcomeNoHost Outcome = "NO_REGISTERED_HOST"
-	// OutcomeBadHost: the registered host is an address this observer will
+	// OutcomeNonCanonicalHost: the registered host is not in the canonical
+	// host:port form that celestia-app v12's Fibre client requires
+	// (x/valaddr ValidateHost: a numeric port written without a sign or
+	// leading zeros, no brackets around an IPv4 address, a host name of
+	// letters, digits, '-', '_' and '.' that is not a gRPC resolver scheme).
+	// That client refuses such a host before it dials (its host registry
+	// re-applies the check to every registration, old ones included), so no
+	// client of v12 can fetch the validator's rows from it. Recorded only for
+	// a request whose rules are v12's (Input.CanonicalHost); nothing is
+	// dialled, so it is no more a statement about the shard than
+	// NO_REGISTERED_HOST is.
+	OutcomeNonCanonicalHost Outcome = "NONCANONICAL_HOST"
+	// OutcomeBadHost:the registered host is an address this observer will
 	// not connect to — loopback, a private or link-local range, or the
 	// unspecified address. The chain validates only the host:port shape, so
 	// any of those can be registered, and a public observer that dialled
@@ -78,7 +90,8 @@ var AllOutcomes = []Outcome{
 	OutcomeDNSFail, OutcomeTCPRefused, OutcomeTCPTimeout, OutcomeTCPUnreachable, OutcomeTLSFail,
 	OutcomeIdentityFail, OutcomeRPCUnavailable, OutcomeServerError, OutcomeThrottled, OutcomeRPCDeadline,
 	OutcomeRPCTimeout, OutcomeMalformedShard,
-	OutcomeNoHost, OutcomeBadHost, OutcomeRPCError, OutcomeProbeError, OutcomeMissed, OutcomeReachable,
+	OutcomeNoHost, OutcomeNonCanonicalHost, OutcomeBadHost, OutcomeRPCError, OutcomeProbeError, OutcomeMissed,
+	OutcomeReachable,
 }
 
 // Classification is the Sentinel's verdict on one measurement, given the probe
@@ -114,7 +127,10 @@ const (
 	// the chain keeps the entry until the validator leaves staking state or
 	// has not been bonded for a week past its unbonding time: through app
 	// version 11 only if it is also jailed, from 12 jailed or not), not a
-	// refusal to serve.
+	// refusal to serve. A registered host no client can dial is the same
+	// statement: one that is not a public address (UNROUTABLE_HOST), and,
+	// for a request under celestia-app v12's rules, one not in the canonical
+	// host:port form (NONCANONICAL_HOST).
 	ClassNotRegistered Classification = "NOT_REGISTERED"
 	// ClassShadowedShard: the rows that came back are genuine rows of this
 	// blob — they verify against the commitment — but their indices are not
@@ -428,6 +444,16 @@ func Classify(in Evidence) (Classification, string) {
 		}
 		return ClassNotRegistered, "the registered Fibre host is not a public address, so no client on the internet could fetch its rows; this observer does not connect to it"
 	}
+	// So is a registered host the Fibre client refuses to dial: from
+	// celestia-app v12 the client accepts only the canonical host:port form,
+	// and a registration in any other spelling is one no client can fetch
+	// from. No connection was made.
+	if o == OutcomeNonCanonicalHost {
+		if !in.Assigned {
+			return ClassExpectedUnassigned, "validator not assigned this shard, and its registered Fibre host is not in the canonical host:port form"
+		}
+		return ClassNotRegistered, "the registered Fibre host is not in the canonical host:port form the Fibre client requires from celestia-app v12, so no client could fetch its rows; this observer does not connect to it"
+	}
 
 	// A stale assignment pin is the observer's problem: after a chain
 	// upgrade this build may assign rows the chain does not, and every
@@ -504,7 +530,7 @@ func Classify(in Evidence) (Classification, string) {
 		case o == OutcomeMalformedShard:
 			return ClassServerError, "endpoint reached and identity verified; the server answered with something that is no shard of this blob (empty, unparseable, or over the receive bound of the largest shard of this blob any validator can hold, a tenth to spare and a mebibyte at least)"
 		case o == OutcomeThrottled:
-			return ClassThrottled, "endpoint reached and identity verified; the server refused the download with a rate limit, which says nothing about the shard"
+			return ClassThrottled, "endpoint reached and identity verified; the server refused the download at its own limit (ResourceExhausted), which says nothing about the shard"
 		case o.reachFailure():
 			return ClassUnreachable, "could not complete a conversation with the endpoint while it was under obligation; from one vantage this is not distinguishable from a problem on the observer's own path"
 		default:
@@ -529,7 +555,7 @@ func Classify(in Evidence) (Classification, string) {
 		case o.answeredWrong():
 			return ClassTolerated, "server error within prune-lag tolerance after must_serve_until"
 		case o == OutcomeThrottled:
-			return ClassTolerated, "rate limited within prune-lag tolerance after must_serve_until"
+			return ClassTolerated, "refused at the server's own limit within prune-lag tolerance after must_serve_until"
 		case o.reachFailure():
 			return ClassTolerated, "unreachable within prune-lag tolerance"
 		default:
@@ -558,7 +584,7 @@ func Classify(in Evidence) (Classification, string) {
 		case o.answeredWrong():
 			return ClassUnreachablePostWindow, "server error after the obligation ended"
 		case o == OutcomeThrottled:
-			return ClassUnreachablePostWindow, "rate limited after the obligation ended"
+			return ClassUnreachablePostWindow, "refused at the server's own limit after the obligation ended"
 		case o.reachFailure():
 			return ClassUnreachablePostWindow, "unreachable after the obligation ended"
 		default:

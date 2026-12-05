@@ -456,7 +456,7 @@ REASONS = {
     "FAULT": "no such shard while the promise still held",
     "NOT_REGISTERED": "no Fibre host registered in x/valaddr when the probe ran",
     "SERVER_ERROR": "the endpoint answered with an application error instead of the shard",
-    "THROTTLED": "the endpoint refused the download with a rate limit",
+    "THROTTLED": "the endpoint refused the download at its own limit (ResourceExhausted)",
 }
 
 def emit(pub, v, rows, label, at, phase, outcome, kw, attested):

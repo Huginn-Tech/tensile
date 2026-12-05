@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net/http"
 
-	celfibre "github.com/celestiaorg/celestia-app/v11/fibre"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	celfibre "github.com/celestiaorg/celestia-app/v12/fibre"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	assign "github.com/plsgiveup/fibre/fibre-assign"
 )
 

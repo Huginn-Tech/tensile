@@ -10,13 +10,14 @@ import (
 	"strings"
 	"time"
 
-	celfibre "github.com/celestiaorg/celestia-app/v11/fibre"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	celfibre "github.com/celestiaorg/celestia-app/v12/fibre"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmttypes "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/bech32"
 	cosmostx "github.com/cosmos/cosmos-sdk/types/tx"
+	assign "github.com/plsgiveup/fibre/fibre-assign"
 )
 
 // The economy side of x/fibre, recorded beside the publications so the
@@ -149,15 +150,17 @@ func decodeTxMsgs(txBytes []byte) []txMsg {
 	return out
 }
 
-// minGasPriceAppVersion is the app version from which the module is expected
-// to charge a promise's gas at the minimum gas price, 0.004 utia per gas
-// rounded up to a whole utia (celestia-app #7931, on its main branch and in
-// no release yet); earlier versions charge one utia per gas. App version 11
+// minGasPriceAppVersion is the app version from which the module charges a
+// promise's gas at the minimum gas price, 0.004 utia per gas rounded up to a
+// whole utia (celestia-app v12.0.0-corto, x/fibre/types/gas.go
+// PaymentAmount); earlier versions charge one utia per gas. App version 11
 // is not it: v11.0.0 is an emergency release cut from v10.x, and its
 // PaymentAmount is v10's, one utia per gas. A block keeps the rate of the
 // version it ran under, so a rescan of an older block records what was
-// charged then. No release at this version has been checked yet: its blocks
-// are charged at the new rate, with a warning (recordEconomy), until one is.
+// charged then. The pinned module's PaymentAmount has no version switch, so
+// it is never called here: it would price v10 and v11 blocks at v12's rate.
+// A version above the pin is charged at v12's rate, with a warning
+// (recordEconomy), until a build pinned to it is checked.
 const minGasPriceAppVersion = 12
 
 // MinGasPriceAppVersion is minGasPriceAppVersion for the API, whose
@@ -330,9 +333,9 @@ func withdrawalsExecuted(evs []abci.Event, blk *Block, now time.Time) ([]Payment
 // are skipped: they move nothing. Decode errors are logged, not fatal, so an
 // unexpected message shape cannot stop the scan of publications.
 func (s *Scanner) recordEconomy(blk *Block, res *BlockResults, h int64) int {
-	if blk.AppVersion >= minGasPriceAppVersion && blk.AppVersion != s.chargeWarnedFor {
+	if blk.AppVersion > assign.PinnedCelestiaAppMajor && blk.AppVersion != s.chargeWarnedFor {
 		s.chargeWarnedFor = blk.AppVersion
-		s.log.Printf("WARNING h=%d ran under app v%d: escrow charges are recorded at 0.004 utia per gas, rounded up, the rate expected from v%d, until v%d's charge is checked against its release", h, blk.AppVersion, minGasPriceAppVersion, blk.AppVersion)
+		s.log.Printf("WARNING h=%d ran under app v%d, above this build's pin (v%d): escrow charges are recorded at 0.004 utia per gas, rounded up, v%d's rate, until a build pinned to v%d is checked", h, blk.AppVersion, assign.PinnedCelestiaAppMajor, minGasPriceAppVersion, blk.AppVersion)
 	}
 	now := time.Now().UTC()
 	recorded := 0

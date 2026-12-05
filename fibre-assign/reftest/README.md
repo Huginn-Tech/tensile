@@ -16,11 +16,11 @@ cd fibre-assign/reftest && go test ./...
 
 Needs only:
 
-- **Go with toolchain auto-download.** celestia-app pins `go 1.26.10`; the default
+- **Go with toolchain auto-download.** celestia-app pins `go 1.26.11`; the default
   `GOTOOLCHAIN=auto` fetches it.
 - **Network to the module proxy.** celestia-app is a normal pinned dependency —
-  `require github.com/celestiaorg/celestia-app/v11 v11.0.0-mocha`,
-  the tag for commit `58be8ae90d00518800df5506b3a1e988f009c1c6`. No
+  `require github.com/celestiaorg/celestia-app/v12 v12.0.0-corto`,
+  the tag for commit `dace3e3aeecef1c857ce02d3f51198812a1dacfb`. No
   local checkout.
 
 The `replace (...)` block in `go.mod` is copied verbatim from celestia-app's own

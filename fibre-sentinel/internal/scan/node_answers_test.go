@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
-	valaddrtypes "github.com/celestiaorg/celestia-app/v11/x/valaddr/types"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	valaddrtypes "github.com/celestiaorg/celestia-app/v12/x/valaddr/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
 	coretypes "github.com/cometbft/cometbft/rpc/core/types"
@@ -289,12 +289,14 @@ func TestLazySeedReadsTheCommittedStateBeforeTheSettlement(t *testing.T) {
 	}
 }
 
-// paramsBelow answers x/fibre params with the default window (1000) at
-// every height from base on and at the latest (0), and with the SDK's
-// pruned-state error below base.
+// paramsBelow answers x/fibre params with a 1,000-block window (app version
+// 11's; the module default is 3,250 from v12) at every height from base on
+// and at the latest (0), and with the SDK's pruned-state error below base.
 func paramsBelow(t *testing.T, base int64) func(int64) abci.ResponseQuery {
 	t.Helper()
-	ok, err := (&fibretypes.QueryParamsResponse{Params: fibretypes.DefaultParams()}).Marshal()
+	p := fibretypes.DefaultParams()
+	p.PaymentPromiseHeightWindow = 1000
+	ok, err := (&fibretypes.QueryParamsResponse{Params: p}).Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}

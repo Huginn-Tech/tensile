@@ -409,7 +409,7 @@ in, so a record derives them only when the celestia-app pin it names
 (`assignment.protocol_params.pinned_celestia_app_commit`) is one this build
 reproduces: its own `PinnedCelestiaAppCommit`, or an earlier pin whose
 assignment code did not change (`assignPins` in `internal/slim`; today
-v10.2.0-mocha, v10.4.0-mocha, v10.5.0 and v10.6.0). A record of any other pin keeps every
+v10.2.0-mocha, v10.4.0-mocha, v10.5.0, v10.6.0 and v11.0.0-mocha). A record of any other pin keeps every
 validator's rows whole. A build that does not list the pin a record was
 derived under refuses it (`slim.ErrAssignmentPin`) rather than compute its
 rows with another assignment, and the API publishes that row with the part
@@ -480,8 +480,8 @@ Three levels, and they are not the same thing:
 
 **Outcome** — what happened on the wire. `SERVED_OK`, `NOT_FOUND`,
 `WRONG_ROWS`, `INVALID_ROWS`, `PARTIAL`, the transport failures,
-`SERVER_ERROR`, `RPC_THROTTLED`, `NO_REGISTERED_HOST`, `UNROUTABLE_HOST`,
-`MISSED`, `REACHABLE`. 21 of them; `AllOutcomes` exists so a new one cannot
+`SERVER_ERROR`, `RPC_THROTTLED`, `NO_REGISTERED_HOST`, `NONCANONICAL_HOST`,
+`UNROUTABLE_HOST`, `MISSED`, `REACHABLE`. 24 of them; `AllOutcomes` exists so a new one cannot
 reach a default arm unnoticed.
 
 **Classification** — the verdict on one probe, from
@@ -492,7 +492,8 @@ rows-subset-of-own, pin-stale. Order matters and is deliberate:
 
 1. observer-side first (`PROBE_ERROR`, `NOT_PROBED`, deadline, policy skip)
 2. identity (a property of the endpoint, not of a shard)
-3. registry state (`NOT_REGISTERED` — no host, or an unroutable one)
+3. registry state (`NOT_REGISTERED` — no host, an unroutable one, or, under
+   v12's client rules, one not in canonical `host:port` form)
 4. stale assignment pin → `PROBE_ERROR` (never a network-wide false accusation)
 5. unattested → `UNATTESTED`, counted neither way
 6. unassigned → `EXPECTED_UNASSIGNED` / `SERVING_UNASSIGNED`
@@ -825,15 +826,18 @@ close on the escrow's balance once the escrow read and the scanner stand at
 the same block. No schema change: every statement seeks an index the store
 already has.
 
-**Escrow in another denomination.** x/fibre in v10 takes a
-deposit in any denomination (no denom check in `MsgDepositToEscrow` until
-celestia-app PR #8143, on main, planned for v12; since v10.6.0, PR #8401, the ante handler
-rejects a deposit in another denomination or with a non-canonical signer in
-CheckTx and PrepareProposal, but not in ProcessProposal, so a block can
-still carry one and the handling here stays) and creates the escrow in its first
-deposit's; that account's later deposits, withdrawals and payouts are in
-the same one, and a charge on it fails on chain (the module compares two
-denominations, which panics), so it never settles a blob. The record keeps
+**Escrow in another denomination.** x/fibre through app v11 takes a
+deposit in any denomination. Since v10.6.0 (PR #8401) the ante handler
+rejects one, or one with a non-canonical signer, in CheckTx and
+PrepareProposal, but not in ProcessProposal, so a block can still carry
+one. The escrow is created in its first deposit's denomination; its later
+deposits, withdrawals and payouts are in the same one, and a charge on it
+fails on chain (the module compares two denominations, which panics), so it
+never settles a blob. From app v12 (PR #8143) `MsgDepositToEscrow` and
+`MsgRequestWithdrawal` refuse any denomination other than utia, and the v12
+upgrade (x/fibre migration 1 to 2) refunds each such escrow in full to its
+owner and deletes it and its queued withdrawals in other denominations,
+without an event. The record keeps
 each amount with its `denom` as the chain wrote it, in the `amount_utia`,
 `balance_utia` and queue columns it always had (`payments.jsonl` is
 unchanged), and the API counts a row only where its denom is `utia`: the

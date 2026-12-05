@@ -70,7 +70,7 @@ const VERDICTS: Record<string, Def> = {
   },
   NOT_REGISTERED: {
     label: "no endpoint", tier: "held",
-    def: "No Fibre host in x/valaddr at the reading, so no client could fetch its rows. Not served when it is the validator's last answer, unless one of its requests failed on Tensile's side, was not made, or brought back rows of the blob that are not its own.",
+    def: "No Fibre host in x/valaddr at the reading, or one no client dials: not a public address, or, for a blob settled from app version 12, not in the canonical host:port form. No client could fetch its rows. Not served when it is the validator's last answer, unless one of its requests failed on Tensile's side, was not made, or brought back rows of the blob that are not its own.",
   },
   SHADOWED_SHARD: {
     label: "shadowed", tier: "held",
