@@ -111,6 +111,11 @@ type Scanner struct {
 	// far gone, and Run records them at once (crossHole) instead of asking
 	// for each one.
 	hole *ErrHeightUnavailable
+	// resultsGoneTo is the last height declared unavailable because the
+	// node never kept its block_results (retryRPCAt, resultsGone), zero when
+	// none. The height after it, answered the same way, is in the same run
+	// and is declared at once.
+	resultsGoneTo int64
 
 	// fibreInactive is set when the x/fibre module does not answer queries
 	// (the chain is on an app version before Fibre). The scanner keeps
@@ -819,7 +824,9 @@ var unavailableGrace = 10 * time.Minute
 // promise and its settlement through app version 11, 3,250 blocks from 12 —
 // took a week to cross, one height at a time,
 // with the feed stopped throughout. A hole below the node's oldest block
-// pays no grace at all (retryRPCAt, crossHole).
+// pays no grace at all (retryRPCAt, crossHole), and neither does a height
+// whose block_results the node never kept right after one declared
+// unavailable for that reason (retryRPCAt, resultsGoneTo).
 var unavailableRunGrace = 20 * time.Second
 
 // unavailableWait is the wait between two asks for a height the node says
@@ -883,7 +890,9 @@ func (s *Scanner) retryRPCAt(ctx context.Context, what string, height int64, fn 
 				s.log.Printf("%s: recovered after %d attempts, %s", what, attempt+1, time.Since(start).Round(time.Second))
 			}
 			// The run of unavailable heights, if there was one, is over: the
-			// next hole is judged on the full grace again.
+			// next hole is judged on the full grace again. (A run of results
+			// the node never kept is kept by height instead, resultsGoneTo:
+			// the block read of each of its heights succeeds.)
 			s.unavailableRun = 0
 			return nil
 		}
@@ -936,13 +945,31 @@ func (s *Scanner) retryRPCAt(ctx context.Context, what string, height int64, fn 
 				tipRace = true
 			}
 		}
-		unavailable := IsHeightUnavailable(err) || (resultsGone && IsResultsMissing(err))
+		gone := resultsGone && IsResultsMissing(err)
+		// The height before this one was declared unavailable for the same
+		// reason, results the node never kept, after the full grace, and
+		// /status puts this one below the tip as well: it is the same run,
+		// and no wait changes the answer, as below the node's oldest block.
+		// Under a grace per height, each one cost the full ten minutes (the
+		// block read before it succeeds and ends the run the run grace
+		// keys on), so an hour of discarded results at the 0.8 second
+		// blocks from app version 12, 4,500 heights, took weeks to cross
+		// with the feed stopped. The gaps are the same ones.
+		if gone && s.resultsGoneTo > 0 && height == s.resultsGoneTo+1 {
+			s.unavailableRun++
+			s.resultsGoneTo = height
+			return &ErrHeightUnavailable{Height: height, Err: err}
+		}
+		unavailable := IsHeightUnavailable(err) || gone
 		grace := unavailableGrace
 		if s.unavailableRun > 0 {
 			grace = unavailableRunGrace
 		}
 		if unavailable && time.Since(start) >= grace {
 			s.unavailableRun++
+			if gone {
+				s.resultsGoneTo = height
+			}
 			return &ErrHeightUnavailable{Height: height, Err: err}
 		}
 		wait := rpcBackoff(attempt)

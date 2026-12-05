@@ -362,7 +362,9 @@ discarded) is retried for ten minutes and then recorded as a gap in
 `state.json`, shown on the dashboard and reported by `/v1/health`, and the
 scan moves on. That includes `block_results` answering "could not find
 results for height" more than a block below the tip: the node never kept
-those results. At the tip the same answer is the second between the node
+those results. The heights right after such a one, answered the same way,
+are recorded at once rather than after ten minutes each, so a stretch of
+results a node never kept is crossed in minutes. At the tip the same answer is the second between the node
 storing a block and committing it; it is retried quietly and logged only
 if its fifth attempt fails too, about four seconds on. A chain halt is warned about every
 five minutes and waited out; `Restart=always` in the units is for
