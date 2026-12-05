@@ -64,8 +64,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d"
-
 	"github.com/plsgiveup/fibre/fibre-sentinel/internal/scan"
 )
 
@@ -118,7 +116,7 @@ type blobReading struct {
 	point      SchedulePoint
 	coder      *Coder
 	commitment [32]byte
-	rec        *rsema1d.Reconstructor
+	rec        *rowCheck
 	targets    []readTarget
 	shadowGap  string
 	// phase is the reading's, taken when it started; every request carries
@@ -150,7 +148,7 @@ func (p *Prober) newBlobReading(ctx context.Context, pub scan.Publication, pt Sc
 		return nil, fmt.Errorf("commitment %q is not 32 hex bytes", pub.Promise.Commitment)
 	}
 	copy(commitment[:], cb)
-	rec, err := coder.c.NewReconstructor(rsema1d.Commitment(commitment))
+	rec, err := coder.newRowCheck(commitment)
 	if err != nil {
 		return nil, fmt.Errorf("reconstructor: %w", err)
 	}

@@ -114,21 +114,23 @@ func (t StepTimeouts) downloadDeadline(expectedBytes int64) time.Duration {
 // commitment. Build one per (OriginalRows, TotalRows) and reuse it.
 type Coder struct {
 	c            *rsema1d.Coder
+	cfg          *rsema1d.Config
 	originalRows int
 	totalRows    int
 }
 
 // NewCoder builds a verifier for a blob-v0 K/N split.
 func NewCoder(originalRows, totalRows int) (*Coder, error) {
-	c, err := rsema1d.NewCoder(&rsema1d.Config{
+	cfg := &rsema1d.Config{
 		K:           originalRows,
 		N:           totalRows - originalRows,
 		WorkerCount: runtime.GOMAXPROCS(0),
-	})
+	}
+	c, err := rsema1d.NewCoder(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Coder{c: c, originalRows: originalRows, totalRows: totalRows}, nil
+	return &Coder{c: c, cfg: cfg, originalRows: originalRows, totalRows: totalRows}, nil
 }
 
 // Input is everything one probe needs about the publication + target.
@@ -316,7 +318,9 @@ func (in Input) widenBy(extra int64) (release func(), ok bool) {
 }
 
 // ShardVerifier checks a shard's rows against the blob commitment and keeps
-// the ones it had not seen: *rsema1d.Reconstructor. Add may reorder proofs.
+// the ones it had not seen: the blob's Reconstructor behind rowCheck, which
+// checks every row of each answer as celestia-app's Reconstructor.Add did
+// through v11. Add may reorder proofs.
 type ShardVerifier interface {
 	Add(proofs []*rsema1d.RowProof, rlc rlc.Vector) ([]*rsema1d.RowProof, error)
 }
@@ -1006,7 +1010,7 @@ func downloadAndVerify(ctx context.Context, in Input, coder *Coder, conn net.Con
 
 	var rec ShardVerifier = in.Verifier
 	if rec == nil {
-		own, rerr := coder.c.NewReconstructor(rsema1d.Commitment(in.Commitment))
+		own, rerr := coder.newRowCheck(in.Commitment)
 		if rerr != nil {
 			r.Error = "reconstructor: " + rerr.Error()
 			r.outcome, r.rawErr = OutcomeProbeError, rerr.Error()
