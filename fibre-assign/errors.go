@@ -18,10 +18,11 @@ func (e *DuplicateAddressError) Error() string {
 
 // OverflowError means the int64 row-count arithmetic would overflow for some
 // validator (originalRows * votingPower * denominator, or the total voting
-// power sum). The reference implementation wraps silently here; this package
-// refuses, because a wrapped row count assigns the wrong rows and would blame
-// the wrong validator. Not reachable with realistic staking-reduced voting
-// power.
+// power sum). The reference implementation wrapped silently here through v11
+// and is exact from v12; this package refuses the range where the two differ,
+// so records stay reproducible under both, and a wrapped row count would
+// assign the wrong rows and blame the wrong validator. Not reachable with
+// realistic staking-reduced voting power.
 type OverflowError struct {
 	Where       string // "row_count" or "total_voting_power"
 	VotingPower int64

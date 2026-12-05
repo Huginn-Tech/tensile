@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	celfibre "github.com/celestiaorg/celestia-app/v11/fibre"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	celfibre "github.com/celestiaorg/celestia-app/v12/fibre"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	cmttypes "github.com/cometbft/cometbft/types"
 	assign "github.com/plsgiveup/fibre/fibre-assign"
 	"github.com/plsgiveup/fibre/fibre-sentinel/internal/failedtx"
@@ -122,9 +122,9 @@ type Scanner struct {
 	// at FibreAppVersion or later; the seeds are tried there once rather
 	// than at the next inactiveRetryEvery boundary.
 	activationSeen bool
-	// chargeWarnedFor is the last app version from minGasPriceAppVersion on
-	// this process warned about, so a newer version's warning is logged
-	// once, at its first block.
+	// chargeWarnedFor is the last app version above the assignment pin's
+	// major this process warned about (recordEconomy), so a newer version's
+	// warning is logged once, at its first block.
 	chargeWarnedFor uint64
 
 	// reseedFor is the end of the event-losing gap the bonded registry was

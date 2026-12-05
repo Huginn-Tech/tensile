@@ -22,7 +22,8 @@ var pinsOnRecord = []string{
 	"5187d2fb5eb8bc4b534c74724882943c54253ae9", // v10.4.0-mocha (= v10.4.0): mocha from 2026-10-06, mainnet from 2026-10-20
 	"6013e758d5dceb75827ad191c8d739d7c43cfa04", // v10.5.0: both, from the deploy after 2026-10-27
 	"25f09cab3f8912bbe78c62909e8d39d8fa8b3fc0", // v10.6.0 (= v10.6.0-mocha): both, from the deploy after 2026-11-11
-	"58be8ae90d00518800df5506b3a1e988f009c1c6", // v11.0.0-mocha (= v11.0.0-corto): mocha, from the deploy after 2026-11-19
+	"58be8ae90d00518800df5506b3a1e988f009c1c6", // v11.0.0-mocha (= v11.0.0-corto = v11.0.0): mocha from the deploy after 2026-11-19, mainnet from the v11-pinned binaries (mainnet-v11-bin)
+	"dace3e3aeecef1c857ce02d3f51198812a1dacfb", // v12.0.0-corto: both, from the v12 pin's deploy
 }
 
 func TestEveryPinOnRecordIsReproduced(t *testing.T) {

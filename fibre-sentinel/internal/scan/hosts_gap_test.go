@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
-	valaddrtypes "github.com/celestiaorg/celestia-app/v11/x/valaddr/types"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	valaddrtypes "github.com/celestiaorg/celestia-app/v12/x/valaddr/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 )
 

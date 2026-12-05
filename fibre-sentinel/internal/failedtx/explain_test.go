@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	errorsmod "cosmossdk.io/errors"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
-	valaddrtypes "github.com/celestiaorg/celestia-app/v11/x/valaddr/types"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	valaddrtypes "github.com/celestiaorg/celestia-app/v12/x/valaddr/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/x/authz"
 	assign "github.com/plsgiveup/fibre/fibre-assign"
@@ -165,7 +165,7 @@ func TestACodeNotInTheTableHasNoReason(t *testing.T) {
 // A record from an app version the table is not pinned to gets neither a
 // reason nor an index, whatever its log says.
 func TestAnUnpinnedAppVersionGetsNoReading(t *testing.T) {
-	for _, v := range []uint64{12, 0, 9} {
+	for _, v := range []uint64{13, 0, 9} {
 		r := result(inMessage(depositErr, 1), sendDeposit...)
 		r.AppVersion = v
 		if got := Explain(r); got != (Explanation{Reason: "", MsgIndex: -1}) {
