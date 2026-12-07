@@ -96,11 +96,31 @@ func main() {
 	// consensus address. With onlyUp it writes and logs only the reachable
 	// ones (the retry of endpoints that were down, in fresh). Only the read
 	// of the validator set can fail it.
+	//
+	// Each dial checks the registered hosts under the rules of the Fibre
+	// client of the app version the chain runs (probe.Input.CanonicalHost):
+	// from scan.V12ClientAppVersion, a host not in the canonical host:port
+	// form is not dialled, as celestia-app v12's client dials none. A failed
+	// read keeps the version the last one gave; until one has succeeded, hosts
+	// are checked under the earlier client's rules, as before v12, and the
+	// next round reads again.
+	var (
+		appVersion  uint64
+		versionRead bool
+	)
 	dial := func(chainID string, tip int64, provs []scan.FibreProvider, onlyUp bool) (n, ok int, up map[string]bool, err error) {
 		members, err := chain.ValidatorSet(ctx, tip)
 		if err != nil {
 			return 0, 0, nil, fmt.Errorf("validator set h=%d: %w", tip, err)
 		}
+		if v, verr := chain.AppVersion(ctx); verr == nil {
+			appVersion, versionRead = v, true
+		} else if !versionRead {
+			log.Printf("app version: %v; checking hosts under the earlier client's rules until a read succeeds", verr)
+		} else {
+			log.Printf("app version: %v; checking hosts under app version %d's rules, as last read", verr, appVersion)
+		}
+		canonical := appVersion >= scan.V12ClientAppVersion
 		up = make(map[string]bool, len(provs))
 		keyByHex := map[string]ed25519.PublicKey{}
 		for _, m := range members {
@@ -137,6 +157,7 @@ func main() {
 			in := probe.Input{
 				Vantage: *vantage, ChainID: chainID,
 				Target:        probe.Target{Address: a, AddressHex: addrHex, PubKey: keyByHex[addrHex], Host: pr.Host},
+				CanonicalHost: canonical,
 				SchedulePoint: probe.SchedulePoint{At: scheduled, Label: "heartbeat", Phase: probe.PhasePost},
 				SkipDownload:  true,
 				// and, once the identity is verified, whether it is ready to

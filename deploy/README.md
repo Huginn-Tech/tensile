@@ -25,7 +25,7 @@ port, behind one Caddy with a site per network (see "Two networks").
 
 ## 1. Prerequisites
 
-- A Linux VM with Go 1.23+ (the celestia-app pin needs 1.26.10; `GOTOOLCHAIN=auto` downloads it), Node 22, Caddy 2.
+- A Linux VM with Go 1.23+ (the celestia-app pin needs 1.26.11; `GOTOOLCHAIN=auto` downloads it), Node 22, Caddy 2.
 - `rclone` 1.60 or later, `python3` and util-linux's `flock`: the nightly
   backup, its manifest and its remote proof of the exports, and the second
   vantage's pull use them.
@@ -2110,21 +2110,36 @@ can go: `sudo rm -r /var/lib/fibre-observer/mocha-txbackfill`.
   pinned commit and the release tag, then update together
   `PinnedCelestiaAppCommit`, `PinnedCelestiaAppVersion` and
   `PinnedCelestiaAppMajor` (`fibre-assign/params.go`), `pinnedAppVersions`
-  (`fibre-sentinel/internal/failedtx/explain.go`) and the `celestia-app`
-  line plus the copied `replace` block in `fibre-sentinel/go.mod`, re-run
-  `fibre-assign/reftest`, rebuild, deploy. The prober compares the chain
+  (`fibre-sentinel/internal/failedtx/explain.go`), the module path of every
+  celestia-app import when the major renames the module (`/v11` to `/v12`),
+  and, in both `fibre-sentinel/go.mod` and `fibre-assign/reftest/go.mod`,
+  the `go` directive, the `celestia-app` line and the copied `replace`
+  block. Regenerate both `go.sum` files on the build server or in CI, not
+  on a workstation, re-run `fibre-assign/reftest`, rebuild, deploy. The prober compares the chain
   with the major and `/v1/health` with the version: a major left behind
   would turn every such reading into `PROBE_ERROR` while `/v1/health`
   reads `matches`. The tests fail on that mismatch (`TestPinnedConstants`
   in `fibre-assign`, and the `failedtx` test that holds the highest
-  version in `pinnedAppVersions` to the major).
-  The bump also adds the pin it leaves to `assignPins` in
-  `internal/slim` when reftest is bit-identical across the two: the slim
-  record computes a validator's rows again only under a pin listed there,
-  and refuses a record derived under any other rather than compute other
-  rows (`docs/SYSTEM.md`, "The slim record").
+  version in `pinnedAppVersions` to the major). The tests that hold a
+  version by number move with the bump too: `health_test.go`,
+  `meta_checks_test.go` and `failedtx_test.go` in `observer/api`,
+  `failed_test.go`, `economy_test.go` (`TestChargeUtia`) and
+  `node_answers_test.go` in `internal/scan`, and `explain_test.go` in
+  `internal/failedtx`.
+  The bump also lists the pin it leaves, with every pin listed under that
+  one, under the new pin in `reproducedUnder` (`internal/slim/pub.go`)
+  when reftest is bit-identical across the two, and adds the new pin to
+  `pinsOnRecord` (`internal/slim/pin_test.go`): the slim record computes a
+  validator's rows again only under a pin listed there (`assignPins`), and
+  refuses a record derived under any other rather than compute other rows
+  (`docs/SYSTEM.md`, "The slim record").
+  A deploy of a re-pinned build is one-way. Once its scanner has written
+  records, they name the new pin, which no build of the earlier pin lists:
+  such a build refuses them in the slim record (`slim.ErrAssignmentPin`)
+  and `/v1/health`'s `records` check keeps failing. Fix forward with a
+  build on the new pin; do not roll back to a build of the earlier one.
   `pin_status` compares only the major version: a new release of the same
-  major (v11.x) reads `matches` whatever it changed. So the same diff is
+  major (v12.x) reads `matches` whatever it changed. So the same diff is
   done by hand for every release a network moves to, and before mainnet
   starts ("7d. Mainnet: a fresh install", step 1).
 - **The scanner refuses `START_HEIGHT`, or waits for the node's history.**
@@ -2425,16 +2440,17 @@ Mainnet runs on a server of its own, with a node of its own. Everything
 above holds for it with `mainnet` as the instance; these are the steps that
 differ from Mocha's, in order.
 
-1. **Check the celestia-app release.** The row assignment is pinned to the
-   release Mocha runs (`PinnedCelestiaAppCommit` in `fibre-assign/params.go`,
-   `v11.0.0-mocha`; mainnet's `v10.6.0` assigns rows the same way). `pin_status`
-   compares only the major version, so any v11 release reads `matches`,
+1. **Check the celestia-app release.** The row assignment is pinned to
+   celestia-app `v12.0.0-corto` (`PinnedCelestiaAppCommit` in
+   `fibre-assign/params.go`), which assigns rows the same way as `v11.0.0`
+   (what mainnet runs until its v12 upgrade) and `v10.6.0`. `pin_status`
+   compares only the major version, so any v12 release reads `matches`,
    whatever it changed. Before mainnet starts,
    diff the release tag mainnet runs against the pinned commit, in a
    celestia-app checkout:
 
    ```bash
-   git diff 58be8ae90d00518800df5506b3a1e988f009c1c6 <mainnet tag> -- fibre x/fibre x/valaddr proto specs
+   git diff dace3e3aeecef1c857ce02d3f51198812a1dacfb <mainnet tag> -- fibre x/fibre x/valaddr proto specs
    ```
 
    Then run the reference test against that tag: in

@@ -4,7 +4,7 @@ import (
 	"encoding/hex"
 	"time"
 
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	assign "github.com/plsgiveup/fibre/fibre-assign"
 )
 
@@ -15,6 +15,26 @@ import (
 //
 //	counters and ValidatorAssignment gained Attested.
 const SchemaVersion = 2
+
+// V12ClientAppVersion is the app version from which a blob is read under the
+// rules of celestia-app v12's Fibre client: a blob settled in a block at or
+// above it is read the way that client reads it (probe.Input.CanonicalHost:
+// a registered host the v12 client refuses as not in canonical host:port
+// form is not dialled), a blob settled below it the way the client before it
+// did, for good. A constant of the record: moving it would rewrite how
+// readings already made are judged.
+const V12ClientAppVersion = 12
+
+// settledUnder is the app version a publication records for its settlement
+// block (Publication.SettlementAppVersion): the block's own from
+// V12ClientAppVersion on, nothing (0, omitted) below it, so a record written
+// below it is byte for byte what it was before the field existed.
+func settledUnder(blockAppVersion uint64) uint64 {
+	if blockAppVersion >= V12ClientAppVersion {
+		return blockAppVersion
+	}
+	return 0
+}
 
 // AttestationSchemaVersion is the first record version whose attestation
 // fields mean anything. Below it the record was written by a scanner that did
@@ -40,6 +60,12 @@ type Publication struct {
 	SettlementTxHash  string    `json:"settlement_tx_hash"`
 	SettlementTxIndex int       `json:"settlement_tx_index"`
 	SettlementTxCode  uint32    `json:"settlement_tx_code"` // 0 = success
+	// SettlementAppVersion is the app version in the header of the settlement
+	// block, written only from V12ClientAppVersion on. Absent (0) reads as
+	// below it, for good: a record written before the field existed, or for a
+	// block below that version, is read under the earlier rules whenever it
+	// is read. Additive, omitempty.
+	SettlementAppVersion uint64 `json:"settlement_app_version,omitempty"`
 
 	Signer                  string `json:"signer"` // MsgPayForFibre.signer (bech32)
 	ValidatorSignatureCount int    `json:"validator_signature_count"`

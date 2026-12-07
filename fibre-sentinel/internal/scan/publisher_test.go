@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/types/bech32"
 )

@@ -79,6 +79,11 @@ const (
 	// ReasonBadSignature: the server answered, but its signature could not
 	// be parsed or did not verify against its key.
 	ReasonBadSignature Reason = "bad_signature"
+	// ReasonInvalidHost: the validator's registered host is not in the
+	// canonical host:port form, and the client refused it before dialling
+	// ("got invalid host", celestia-app v12's host registry). Nothing was
+	// sent; the registration has to be corrected on chain.
+	ReasonInvalidHost Reason = "invalid_host"
 	// ReasonOther: anything else, with the error kept verbatim.
 	ReasonOther Reason = "other"
 )
@@ -93,6 +98,8 @@ func Classify(errText string) Reason {
 	switch {
 	case e == "":
 		return ReasonAccepted
+	case strings.Contains(e, "got invalid host"):
+		return ReasonInvalidHost
 	case strings.Contains(e, "code = ResourceExhausted"):
 		if strings.Contains(e, "storage budget exceeded") {
 			return ReasonBudgetExceeded

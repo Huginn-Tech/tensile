@@ -101,6 +101,11 @@ var ErrAssignmentPin = errors.New("slim: the record's assignment is from a celes
 // the two. An earlier pin is listed under the compiled pin it was checked against, never on its own, so a re-pin of
 // fibre-assign lists none of them until they are checked against the new pin and listed under it.
 var reproducedUnder = map[string][]string{
+	// v12.0.0-corto reproduces v11.0.0-mocha (= v11.0.0), the pin until the v12 pin, and through it v10.6.0, v10.5.0,
+	// v10.4.0-mocha and v10.2.0-mocha: fibre/validator/set.go moves row counts to big.Int, equal to the int64
+	// arithmetic wherever that does not overflow, and fibre-assign refuses the overflow range (OverflowError);
+	// fibre/protocol_params.go and the blob v0 config are unchanged (fibre-assign/params.go)
+	"dace3e3aeecef1c857ce02d3f51198812a1dacfb": {"58be8ae90d00518800df5506b3a1e988f009c1c6", "25f09cab3f8912bbe78c62909e8d39d8fa8b3fc0", "6013e758d5dceb75827ad191c8d739d7c43cfa04", "5187d2fb5eb8bc4b534c74724882943c54253ae9", "3b77dc2f5b00e1a646a2e9dd98b5c024a0d9ad8a"},
 	// v11.0.0-mocha reproduces v10.6.0, the pin until 2026-11-19 and the release mainnet still runs, and through it
 	// the three before: apart from the module path it changes nothing in fibre/, x/valaddr or pkg/rsema1d
 	// (fibre-assign/params.go)

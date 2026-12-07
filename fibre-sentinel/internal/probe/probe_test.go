@@ -101,6 +101,10 @@ func TestClassify_Taxonomy(t *testing.T) {
 		{assigned: true, phase: PhaseInWindow, outcome: OutcomeNoHost, want: ClassNotRegistered},
 		{assigned: true, phase: PhaseGrace, outcome: OutcomeNoHost, want: ClassNotRegistered},
 		{assigned: true, phase: PhasePost, outcome: OutcomeNoHost, want: ClassNotRegistered},
+		// and so is a registered host the v12 client does not dial
+		{assigned: true, phase: PhaseInWindow, outcome: OutcomeNonCanonicalHost, want: ClassNotRegistered},
+		{assigned: true, phase: PhasePost, outcome: OutcomeNonCanonicalHost, want: ClassNotRegistered},
+		{assigned: false, phase: PhaseInWindow, outcome: OutcomeNonCanonicalHost, want: ClassExpectedUnassigned},
 		// assigned, grace
 		{assigned: true, phase: PhaseGrace, outcome: OutcomeNotFound, want: ClassTolerated},
 		{assigned: true, phase: PhaseGrace, outcome: OutcomeRPCUnavailable, want: ClassTolerated},

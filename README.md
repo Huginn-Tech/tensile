@@ -38,7 +38,7 @@ and result classes.
 
 ## Build from source
 
-Requires Go 1.26.10 or newer, Node 22 and make. Build from a full checkout:
+Requires Go 1.26.11 or newer, Node 22 and make. Build from a full checkout:
 `fibre-sentinel` finds its sibling modules through relative `replace`
 directives.
 
@@ -83,10 +83,11 @@ files, schema, invariants and the path from a block to a figure are in
 
 ### Pinned celestia-app
 
-celestia-app `v11.0.0-mocha` (commit `58be8ae90d00518800df5506b3a1e988f009c1c6`),
-the release Mocha runs (mainnet runs `v10.6.0`, whose row assignment is the
-same); celestia-core `v0.42.8`, cosmos-sdk fork
-`v0.52.12`. TLS golden vectors come from celestia-app commit
+celestia-app `v12.0.0-corto` (commit `dace3e3aeecef1c857ce02d3f51198812a1dacfb`),
+the first v12 release, whose row assignment is the same as that of the
+earlier pins (`v11.0.0-mocha`, the same commit as `v11.0.0`, and `v10.6.0`;
+mainnet runs `v11.0.0` until its v12 upgrade); celestia-core `v0.43.0`,
+cosmos-sdk fork `v0.53.9`. TLS golden vectors come from celestia-app commit
 `dba155084505a8f6c5d37260a94f70f939fb96de`.
 `fibre-assign/reftest/go.mod` and `fibre-sentinel/go.mod` each carry a copy of
 celestia-app's `replace` block; refresh the pin and the block together.

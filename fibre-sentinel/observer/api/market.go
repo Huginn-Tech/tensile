@@ -15,7 +15,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/bech32"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/celestiaorg/celestia-app/v11/pkg/appconsts"
+	"github.com/celestiaorg/celestia-app/v12/pkg/appconsts"
 
 	"github.com/plsgiveup/fibre/fibre-sentinel/internal/scan"
 )
@@ -117,7 +117,7 @@ type sum struct {
 
 // utiaDenom is the one denomination a utia figure counts. x/fibre in v10
 // takes an escrow deposit in any denomination (the module has no denom
-// check in MsgDepositToEscrow until celestia-app PR #8143, on main, planned for v12). Since
+// check in MsgDepositToEscrow until v12: celestia-app PR #8143, in v12.0.0-corto). Since
 // v10.6.0 (PR #8401) the ante handler rejects a deposit in another
 // denomination, or with a non-canonical signer, in CheckTx and
 // PrepareProposal, but not in ProcessProposal, so a block proposed without

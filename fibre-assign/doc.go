@@ -41,7 +41,9 @@
 //
 // The assignment is a pure function of (commitment, validator set, params).
 // Height matters only in that it selects the validator set. The row-count
-// formula is int64 arithmetic; the reference overflows silently on adversarial
-// voting powers, this package returns an *OverflowError instead (realistic
-// staking-reduced powers are ~6 orders of magnitude from the limit).
+// formula is int64 arithmetic. On adversarial voting powers the reference
+// wrapped silently through v11 and is exact from v12 (big.Int); this package
+// returns an *OverflowError for the range where the two differ, so records
+// stay reproducible under both (realistic staking-reduced powers are ~6 orders
+// of magnitude from the limit).
 package assign

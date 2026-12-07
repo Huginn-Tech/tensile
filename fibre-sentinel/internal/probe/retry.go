@@ -633,12 +633,17 @@ func shareable(m Measurement) bool {
 // sharers takes from j's validator's lane every attempt that m, the answer
 // of j's request, also answers: due when the request started and still
 // able to start then, its validator resolved, at the same host (and, for a
-// certificate, under the same consensus key).
+// certificate, under the same consensus key), under the same client's rules
+// for the host (canonicalHost: a blob read under v12's would not have dialled
+// a host the earlier client did, and the other way round).
 func (p *Prober) sharers(ctx context.Context, j *retryJob, m Measurement) []*retryJob {
 	v := j.target.AddressHex
 	var take []*retryJob
 	for _, o := range p.retries.lane(v) {
 		if !o.resolved || o.due.After(m.StartedAt) || !m.StartedAt.Before(o.cutoff) {
+			continue
+		}
+		if canonicalHost(o.pub) != canonicalHost(j.pub) {
 			continue
 		}
 		o.target = p.currentHost(ctx, o.pub, o.target)
@@ -780,8 +785,10 @@ func (p *Prober) currentHost(ctx context.Context, pub scan.Publication, t Target
 // rows (an rsema1d Reconstructor for one request: the RLC shards and the
 // decoder's work space, taken as four 64-byte words per row of the code,
 // and a root per original row: about 4.1 MiB at K = 4096, N = 12288),
-// charged to the byte budget beside the shard. A reading's requests share
-// one Reconstructor and are not charged it (defaultInFlightBytes).
+// charged to the byte budget beside the shard. From celestia-app v12 the
+// row check holds a second verifier beside the Reconstructor's own
+// (rowCheck), which is not charged. A reading's requests share one
+// Reconstructor and are not charged it (defaultInFlightBytes).
 func verifierBytes(originalRows, totalRows int) int64 {
 	if totalRows <= 0 {
 		return 0

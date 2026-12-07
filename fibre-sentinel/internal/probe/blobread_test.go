@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/celestiaorg/celestia-app/v11/pkg/rsema1d/rlc"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d/rlc"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	cmted25519 "github.com/cometbft/cometbft/crypto/ed25519"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -429,7 +429,7 @@ func TestRedialsLikeTheClient(t *testing.T) {
 		OutcomeTCPRefused: true, OutcomeTCPTimeout: true, OutcomeDNSFail: true, OutcomeTLSFail: true,
 		OutcomeRPCUnavailable: true, OutcomeRPCTimeout: true,
 		OutcomeNotFound: false, OutcomeServerError: false, OutcomeInvalidRows: false, OutcomeThrottled: false, OutcomeServedOK: false,
-		OutcomeNoHost: false, OutcomeBadHost: false,
+		OutcomeNoHost: false, OutcomeBadHost: false, OutcomeNonCanonicalHost: false,
 	} {
 		if redials(Measurement{Outcome: o}) != want {
 			t.Errorf("%s: redial %v, want %v", o, !want, want)

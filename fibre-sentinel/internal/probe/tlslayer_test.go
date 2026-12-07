@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -390,6 +390,80 @@ func TestRun_UnroutableRegisteredHostIsNotDialled(t *testing.T) {
 	in := probeInput(host, consPub)
 	if m := Run(context.Background(), in, mustCoder(t), StepTimeouts{}); m.Outcome == OutcomeBadHost {
 		t.Fatalf("the escape did not admit a loopback test server: %s", m.RawError)
+	}
+}
+
+// From celestia-app v12 the Fibre client refuses a registered host that is
+// not in the canonical host:port form before it dials, so under v12's rules
+// (CanonicalHost) nothing is dialled and the row says so without holding it
+// against the shard. Under the earlier client's rules the same host is
+// handled as it always was, and a canonical host is read as before under
+// both.
+func TestRun_NonCanonicalHostIsNotDialledUnderV12Rules(t *testing.T) {
+	consPub, consPriv, _ := ed25519.GenerateKey(rand.Reader)
+	now := time.Now()
+	cert := fibreCert(t, consPriv, "test-chain", now.Add(-time.Hour), now.Add(24*time.Hour))
+	host, _ := startFibre(t, cert, &fakeFibre{download: func(context.Context, *fibretypes.DownloadShardRequest) (*fibretypes.DownloadShardResponse, error) {
+		return bigShard(64), nil
+	}})
+
+	// private addresses, so that the earlier rules below refuse them before
+	// any lookup or connection too
+	before := map[string]Outcome{
+		"10.0.0.5:0443":   OutcomeBadHost,    // a leading zero in the port
+		"10.0.0.5:+443":   OutcomeBadHost,    // a sign in the port
+		"[10.0.0.5]:443":  OutcomeBadHost,    // an IPv4 address in brackets
+		"10.0.0.5":        OutcomeProbeError, // no port at all
+		"192.168.1.1:0":   OutcomeBadHost,    // port out of range
+		"192.168.1.1:443": OutcomeBadHost,    // canonical: refused as before for its address
+	}
+	for addr, want := range before {
+		in := probeInput(addr, consPub)
+		in.AllowUnroutableHost = false
+		if m := Run(context.Background(), in, mustCoder(t), StepTimeouts{}); m.Outcome != want {
+			t.Errorf("earlier rules, %s: outcome=%s, want %s (%s)", addr, m.Outcome, want, m.RawError)
+		}
+	}
+
+	// under v12's rules each is refused for its form, before any lookup, and
+	// so are host names the v12 client does not take: a gRPC resolver
+	// scheme, a leading '-', a trailing '.', a space
+	nonCanonical := []string{"dns:443", "unix:443", "-node.example:443", "node.example.:443", "node example:443"}
+	for addr := range before {
+		if addr != "192.168.1.1:443" {
+			nonCanonical = append(nonCanonical, addr)
+		}
+	}
+	for _, a := range nonCanonical {
+		in := probeInput(a, consPub)
+		in.AllowUnroutableHost = false
+		in.CanonicalHost = true
+		m := Run(context.Background(), in, mustCoder(t), StepTimeouts{})
+		if m.Outcome != OutcomeNonCanonicalHost {
+			t.Errorf("v12 rules, %s: outcome=%s, want %s (%s)", a, m.Outcome, OutcomeNonCanonicalHost, m.RawError)
+			continue
+		}
+		if m.DNS.Attempted || m.TCP.Attempted {
+			t.Errorf("v12 rules, %s: a lookup or a connection was attempted", a)
+		}
+		cls, reason := Classify(Evidence{Assigned: true, Attested: true, Phase: PhaseInWindow, Outcome: m.Outcome})
+		if cls != ClassNotRegistered {
+			t.Errorf("v12 rules, %s: class=%s (%s), want %s", a, cls, reason, ClassNotRegistered)
+		}
+	}
+	// a canonical address keeps the refusal it had
+	in := probeInput("192.168.1.1:443", consPub)
+	in.AllowUnroutableHost = false
+	in.CanonicalHost = true
+	if m := Run(context.Background(), in, mustCoder(t), StepTimeouts{}); m.Outcome != OutcomeBadHost {
+		t.Errorf("v12 rules, 192.168.1.1:443: outcome=%s, want %s", m.Outcome, OutcomeBadHost)
+	}
+
+	// a canonical host is dialled under v12's rules as under the earlier ones
+	in = probeInput(host, consPub)
+	in.CanonicalHost = true
+	if m := Run(context.Background(), in, mustCoder(t), StepTimeouts{}); m.Outcome == OutcomeNonCanonicalHost || !m.TCP.OK || !m.Identity.OK {
+		t.Fatalf("v12 rules, canonical host %s: outcome=%s, tcp %v, identity %v (%s)", host, m.Outcome, m.TCP.OK, m.Identity.OK, m.RawError)
 	}
 }
 

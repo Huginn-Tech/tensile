@@ -13,25 +13,25 @@ import (
 // server RPC, so the only way to confirm a network matches is to diff those
 // files at its release tag. See ProtocolParams and Fingerprint.
 const (
-	PinnedCelestiaAppVersion = "v11"
-	// v11.0.0-mocha (15 November 2026 UTC; the same commit as v11.0.0-corto),
-	// the release Mocha runs since its upgrade to app version 11 on
-	// 19 November 2026 (first block 2,760,281); mainnet runs v10.6.0 (25f09cab),
-	// the pin before this one. The release is an emergency one, cut from
-	// v10.x: against v10.6.0 it renames the module to celestia-app/v11, sets
-	// the app version to 11, restricts accounts with exposed keys to a
-	// whitehat address (app/frozen, with a signer check on x/fibre's
-	// ValidatePaymentPromise query), bounds MsgModuleQuerySafe, proof and
-	// TxStatusBatch requests, and changes the ABCI multiplexer's Info across
-	// an upgrade and Corto's unbonding time. Apart from the module path it
-	// changes nothing in fibre/, x/valaddr, pkg/rsema1d or proto, and the
-	// charge stays one utia per gas (x/fibre/types/gas.go); reftest is
-	// bit-identical across the two.
-	PinnedCelestiaAppCommit = "58be8ae90d00518800df5506b3a1e988f009c1c6"
+	PinnedCelestiaAppVersion = "v12"
+	// v12.0.0-corto (2 December 2026 UTC), the first v12 release; Mocha and
+	// mainnet move to app version 12 on a v12 release. The pin before this is
+	// v11.0.0-mocha (58be8ae9, the same commit as v11.0.0-corto and v11.0.0).
+	// Against it v12 renames the module to celestia-app/v12, sets the app
+	// version to 12, paces blocks at 0.8 s and multiplies the block-count
+	// parameters by 3.25 at the upgrade (x/fibre's PaymentPromiseHeightWindow
+	// 1,000 -> 3,250), and charges a PayForFibre 0.004 utia per gas, rounded
+	// up (x/fibre/types/gas.go PaymentAmount). For the assignment it changes
+	// only fibre/validator/set.go, where AssignedRows and Select move their
+	// row counts to big.Int: equal to the int64 arithmetic wherever that does
+	// not overflow, and this package refuses the range where it does
+	// (OverflowError). fibre/protocol_params.go and the blob v0 config are
+	// unchanged, and reftest is bit-identical across the two.
+	PinnedCelestiaAppCommit = "dace3e3aeecef1c857ce02d3f51198812a1dacfb"
 	// PinnedCelestiaAppMajor is PinnedCelestiaAppVersion as the number the
 	// chain reports in abci_info app_version. A chain above it may assign
 	// rows differently from this package.
-	PinnedCelestiaAppMajor uint64 = 11
+	PinnedCelestiaAppMajor uint64 = 12
 )
 
 // Fraction is a rational number. It matches cometbft/libs/math.Fraction: both

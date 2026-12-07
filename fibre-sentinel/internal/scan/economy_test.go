@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	celfibre "github.com/celestiaorg/celestia-app/v11/fibre"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	celfibre "github.com/celestiaorg/celestia-app/v12/fibre"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
 	"github.com/celestiaorg/go-square/v4/share"
 	abci "github.com/cometbft/cometbft/abci/types"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
@@ -214,12 +214,12 @@ func TestPaymentsInTx_SignerByAppVersion(t *testing.T) {
 	}
 }
 
-// The rate follows the app version: through v11 it is the pinned module's
-// own PaymentAmount, one utia per gas (v11.0.0 kept v10's); from v12 it is
-// ceil(gas × 0.004),
-// which upstream's test (celestia-app #7931) prices at 3,500, 9,980 and
-// 74,780 utia for 1, 10 and 100 MiB of data at their padded upload size.
-// A version past v12 keeps v12's rate until its charge is checked.
+// The rate follows the app version: through v11 it is one utia per gas
+// (v11.0.0 kept v10's PaymentAmount); from v12 it is ceil(gas × 0.004), the
+// pinned module's own PaymentAmount (v12.0.0-corto), which upstream's test
+// prices at 3,500, 9,980 and 74,780 utia for 1, 10 and 100 MiB of data at
+// their padded upload size. A version past v12 keeps v12's rate until a
+// build pinned to it is checked.
 func TestChargeUtia(t *testing.T) {
 	for _, c := range []struct {
 		mib  int
@@ -228,13 +228,16 @@ func TestChargeUtia(t *testing.T) {
 		size := uint32(celfibre.DefaultBlobConfigV0().UploadSize(c.mib << 20))
 		gas := fibretypes.EstimateGasForPayForFibre(size)
 		for _, v := range []uint64{FibreAppVersion, 11} {
-			if got, want := chargeUtia(v, gas), fibretypes.PaymentAmount(size).Amount.Uint64(); got != want {
-				t.Errorf("%d MiB at v%d: %d utia, the module charges %d", c.mib, v, got, want)
+			if got := chargeUtia(v, gas); got != gas {
+				t.Errorf("%d MiB at v%d: %d utia, want one per gas, %d", c.mib, v, got, gas)
 			}
 		}
 		for _, v := range []uint64{12, 13} {
 			if got := chargeUtia(v, gas); got != c.want {
 				t.Errorf("%d MiB (upload %d bytes, %d gas) at v%d: %d utia, want %d", c.mib, size, gas, v, got, c.want)
+			}
+			if got, want := chargeUtia(v, gas), fibretypes.PaymentAmount(size).Amount.Uint64(); got != want {
+				t.Errorf("%d MiB at v%d: %d utia, the module charges %d", c.mib, v, got, want)
 			}
 		}
 	}
@@ -251,7 +254,7 @@ func TestChargeUtia(t *testing.T) {
 }
 
 // otherDenom is an IBC denomination. x/fibre in v10 takes an escrow deposit
-// in it (no denom check in the module until celestia-app PR #8143, on main, planned for v12;
+// in it (no denom check in the module until v12: celestia-app PR #8143, in v12.0.0-corto;
 // since v10.6.0 the ante handler rejects one in CheckTx and PrepareProposal,
 // not in ProcessProposal, so a block can still carry one).
 const otherDenom = "ibc/27394FB092D2ECCD56123C74F36E4C1F926001CEADA9CA97EA622B25F41E5EB2"

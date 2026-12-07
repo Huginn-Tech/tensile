@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	errorsmod "cosmossdk.io/errors"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
-	valaddrtypes "github.com/celestiaorg/celestia-app/v11/x/valaddr/types"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	valaddrtypes "github.com/celestiaorg/celestia-app/v12/x/valaddr/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/x/authz"
 	assign "github.com/plsgiveup/fibre/fibre-assign"
@@ -24,16 +24,16 @@ func result(err error, msgs ...Msg) Record {
 }
 
 // inMessage is err as runMsgs returns it for the message at index i. The
-// format string is the one literal copied: cosmos-sdk baseapp/baseapp.go:927
-// (runMsgs, unexported).
+// format string is the one literal copied: cosmos-sdk baseapp/baseapp.go:1003
+// (fork v0.53.9; runMsgs, unexported).
 func inMessage(err error, i int) error {
 	return errorsmod.Wrapf(err, "failed to execute message; message index: %d", i)
 }
 
 var (
-	// x/fibre keeper msg_server.go:53, over the bank's spendable-balance error.
+	// x/fibre keeper msg_server.go:55, over the bank's spendable-balance error.
 	depositErr = errorsmod.Wrapf(errorsmod.Wrapf(sdkerrors.ErrInsufficientFunds, "spendable balance %s is smaller than %s", "10utia", "1000000utia"), "failed to transfer funds to escrow")
-	// x/fibre keeper msg_server.go:79.
+	// x/fibre keeper msg_server.go:88.
 	withdrawalErr = errorsmod.Wrapf(sdkerrors.ErrNotFound, "escrow account not found for signer: %s", "celestia1abc")
 	// x/valaddr keeper msg_server.go.
 	hostErr = valaddrtypes.ErrInvalidValidator.Wrapf("validator not found: %v", "celestiavaloper1abc")
@@ -165,7 +165,7 @@ func TestACodeNotInTheTableHasNoReason(t *testing.T) {
 // A record from an app version the table is not pinned to gets neither a
 // reason nor an index, whatever its log says.
 func TestAnUnpinnedAppVersionGetsNoReading(t *testing.T) {
-	for _, v := range []uint64{12, 0, 9} {
+	for _, v := range []uint64{13, 0, 9} {
 		r := result(inMessage(depositErr, 1), sendDeposit...)
 		r.AppVersion = v
 		if got := Explain(r); got != (Explanation{Reason: "", MsgIndex: -1}) {

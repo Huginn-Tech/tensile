@@ -104,7 +104,7 @@ func insertProbe(t *testing.T, st *store.Store, hash, addr string, at time.Time,
 // observer's side, a request never made).
 func opensConnection(o probe.Outcome) bool {
 	switch o {
-	case probe.OutcomeNoHost, probe.OutcomeBadHost, probe.OutcomeDNSFail, probe.OutcomeTCPTimeout, probe.OutcomeTCPUnreachable,
+	case probe.OutcomeNoHost, probe.OutcomeNonCanonicalHost, probe.OutcomeBadHost, probe.OutcomeDNSFail, probe.OutcomeTCPTimeout, probe.OutcomeTCPUnreachable,
 		probe.OutcomeTCPRefused, probe.OutcomeProbeError, probe.OutcomeMissed:
 		return false
 	}

@@ -19,11 +19,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	celfibre "github.com/celestiaorg/celestia-app/v11/fibre"
-	"github.com/celestiaorg/celestia-app/v11/pkg/rsema1d"
-	"github.com/celestiaorg/celestia-app/v11/pkg/rsema1d/field"
-	"github.com/celestiaorg/celestia-app/v11/pkg/rsema1d/rlc"
-	fibretypes "github.com/celestiaorg/celestia-app/v11/x/fibre/types"
+	celfibre "github.com/celestiaorg/celestia-app/v12/fibre"
+	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d"
+	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d/field"
+	"github.com/celestiaorg/celestia-app/v12/pkg/rsema1d/rlc"
+	fibretypes "github.com/celestiaorg/celestia-app/v12/x/fibre/types"
+	valaddrtypes "github.com/celestiaorg/celestia-app/v12/x/valaddr/types"
 	assign "github.com/plsgiveup/fibre/fibre-assign"
 	tlsverify "github.com/plsgiveup/fibre/fibre-tlsverify"
 	"google.golang.org/grpc"
@@ -114,21 +115,23 @@ func (t StepTimeouts) downloadDeadline(expectedBytes int64) time.Duration {
 // commitment. Build one per (OriginalRows, TotalRows) and reuse it.
 type Coder struct {
 	c            *rsema1d.Coder
+	cfg          *rsema1d.Config
 	originalRows int
 	totalRows    int
 }
 
 // NewCoder builds a verifier for a blob-v0 K/N split.
 func NewCoder(originalRows, totalRows int) (*Coder, error) {
-	c, err := rsema1d.NewCoder(&rsema1d.Config{
+	cfg := &rsema1d.Config{
 		K:           originalRows,
 		N:           totalRows - originalRows,
 		WorkerCount: runtime.GOMAXPROCS(0),
-	})
+	}
+	c, err := rsema1d.NewCoder(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Coder{c: c, originalRows: originalRows, totalRows: totalRows}, nil
+	return &Coder{c: c, cfg: cfg, originalRows: originalRows, totalRows: totalRows}, nil
 }
 
 // Input is everything one probe needs about the publication + target.
@@ -150,6 +153,15 @@ type Input struct {
 	// host is whatever a validator put on chain and connecting to it would
 	// make this observer a port scanner driven from the chain.
 	AllowUnroutableHost bool
+
+	// CanonicalHost reads the registered host the way celestia-app v12's
+	// Fibre client does: a host not in the canonical host:port form
+	// (x/valaddr ValidateHost) is refused before anything is dialled, and
+	// the request is NONCANONICAL_HOST. Set for a blob settled at app version
+	// 12 or above (scan.V12ClientAppVersion) and for an endpoint check while
+	// the chain runs one; false keeps the rules of the client before it,
+	// which dialled whatever split into a host and a port.
+	CanonicalHost bool
 
 	SchedulePoint  SchedulePoint
 	PruneTolerance time.Duration // grace/post boundary; phase is computed from the actual start time
@@ -316,7 +328,9 @@ func (in Input) widenBy(extra int64) (release func(), ok bool) {
 }
 
 // ShardVerifier checks a shard's rows against the blob commitment and keeps
-// the ones it had not seen: *rsema1d.Reconstructor. Add may reorder proofs.
+// the ones it had not seen: the blob's Reconstructor behind rowCheck, which
+// checks every row of each answer as celestia-app's Reconstructor.Add did
+// through v11. Add may reorder proofs.
 type ShardVerifier interface {
 	Add(proofs []*rsema1d.RowProof, rlc rlc.Vector) ([]*rsema1d.RowProof, error)
 }
@@ -471,6 +485,18 @@ func Run(ctx context.Context, in Input, coder *Coder, to StepTimeouts) (m Measur
 		m.Outcome = OutcomeProbeError
 		m.RawError = "no consensus public key for validator"
 		return m
+	}
+	if in.CanonicalHost {
+		// celestia-app v12's Fibre client checks every registered host with
+		// x/valaddr's own ValidateHost before it dials (its host registry,
+		// fibre/internal/grpc/host_registry.go), and a host in any other
+		// spelling is refused there: no client of v12 connects to it, and
+		// neither does this observer.
+		if err := valaddrtypes.ValidateHost(in.Target.Host); err != nil {
+			m.Outcome = OutcomeNonCanonicalHost
+			m.RawError = "registered host is not in canonical host:port form: " + err.Error() + "; not dialled"
+			return m
+		}
 	}
 	host, port, err := net.SplitHostPort(in.Target.Host)
 	if err != nil {
@@ -1006,7 +1032,7 @@ func downloadAndVerify(ctx context.Context, in Input, coder *Coder, conn net.Con
 
 	var rec ShardVerifier = in.Verifier
 	if rec == nil {
-		own, rerr := coder.c.NewReconstructor(rsema1d.Commitment(in.Commitment))
+		own, rerr := coder.newRowCheck(in.Commitment)
 		if rerr != nil {
 			r.Error = "reconstructor: " + rerr.Error()
 			r.outcome, r.rawErr = OutcomeProbeError, rerr.Error()
