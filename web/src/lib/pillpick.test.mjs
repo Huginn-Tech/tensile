@@ -257,3 +257,39 @@ test("the same beat fed again after a return adds no name already shown", () => 
   pk.tick(0);
   assert.equal(who(pk), b[8], "and the round ends");
 });
+
+test("a blob in every 0.8 s block: each beat takes the pill as it comes, four names a block; an endpoint still holds it 12 s", () => {
+  const pk = new PillPicker(seeded(21));
+  const BLOCK = 800;
+  let now = 0, b = 0;
+  for (; b < 30; b++) {
+    const es = set(`k${b}v`, 40);
+    pk.beat(`b${b}`, `t${b}`, es);
+    const named = [];
+    for (let i = 0; i < BLOCK / ROTATE_MS; i++) {
+      if (i) pk.tick(now);
+      const s = pk.show(now);
+      assert.equal(s.key, `b${b}`, "the beat of this block, from its first name");
+      named.push(s.who);
+      now += ROTATE_MS;
+    }
+    assert.equal(named.length, 4);
+    assert.equal(new Set(named).size, 4, "none twice");
+    assert.ok(named.every((n) => es.includes(n)), "its own endorsers");
+  }
+  // a validator's new endpoint in the middle of it: the pill is its for HOLD_MS, fifteen blocks, whatever settles
+  pk.endpoint({ address: "x" }, now);
+  const until = now + HOLD_MS;
+  let held = 0;
+  for (; now < until; now += BLOCK, b++, held++) {
+    pk.beat(`b${b}`, `t${b}`, set(`k${b}v`, 40));
+    pk.tick(now);
+    assert.equal(pk.show(now).kind, "endpoint");
+    assert.equal(pk.show(now + BLOCK - 1).kind, "endpoint");
+  }
+  assert.equal(held, HOLD_MS / BLOCK);
+  // then the endorsers again, of the block of that moment and not of the one the endpoint took the pill from
+  const s = pk.show(now);
+  assert.equal(s.kind, "endorser");
+  assert.equal(s.key, `b${b - 1}`);
+});

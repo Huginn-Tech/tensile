@@ -12,7 +12,7 @@ const load = (file) => {
   const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
   return import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
 };
-const { warmthAt, warmer, HALF_MS } = await load("./mapburst.ts");
+const { warmthAt, warmer, HALF_MS, POP_MS, RING_MS } = await load("./mapburst.ts");
 
 test("warmth halves every HALF_MS and a burst adds to what is left", () => {
   assert.equal(warmthAt(undefined, 0), 0);
@@ -33,4 +33,21 @@ test("a place that endorses every 2.9 s block stays warm, capped at 1; one that 
   for (let t = 0; t < 120000; t += 60000) sparse = warmer(sparse, 1, t);
   assert.ok(sparse.h < 0.5, `a place that endorses once a minute stays faint: ${sparse.h}`);
   assert.ok(warmthAt(w, w.t + 4 * HALF_MS) < 0.07, "four halvings on");
+});
+
+test("a place that endorses every 0.8 s block is as warm as at 2.9 s, never past 1, and cools as fast once the blobs stop", () => {
+  let w, one;
+  for (let t = 0; t < 120000; t += 800) {
+    w = warmer(w, 26, t);
+    one = warmer(one, 1, t);
+    assert.ok(w.h <= 1 && one.h <= 1);
+  }
+  assert.equal(w.h, 1, "capped, as at the pace before");
+  assert.equal(one.h, 1, "a lone endorser's place too");
+  assert.ok(warmthAt(w, w.t + 4 * HALF_MS) < 0.07, "four halvings on");
+});
+
+test("a burst fits a 0.8 s block: its pop is over well before the next, and a place has two rings out at most", () => {
+  assert.ok(POP_MS <= 0.75 * 800, `a pop of ${POP_MS} ms`);
+  assert.ok(RING_MS < 2 * 800, `a ring of ${RING_MS} ms`);
 });
