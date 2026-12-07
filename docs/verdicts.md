@@ -40,8 +40,12 @@ grace and post phases exist only in the earlier schedule's record.
 using the on-chain params. The server itself reads the params when the shard
 is uploaded, which happens somewhere between the promise height and the
 settlement tx; the scanner evaluates every params entry in force anywhere in
-that interval and, if they do not all agree, records the earliest bound and
-sets `must_serve_until_ambiguous` on the publication. The interval starts
+that interval and, if the windows they give do not all agree, records the
+earliest bound and sets `must_serve_until_ambiguous` on the publication. A
+change to a param the window does not depend on (the withdrawal delay, the
+storage budget, the promise height window) does not make a record
+ambiguous; records from before that rule was narrowed keep the mark they
+were written with. The interval starts
 one block before the promise height, because the chain accepts a promise
 one block ahead of the validating node's latest state, so a server one
 block behind validated the upload against the state before the promise
@@ -64,7 +68,17 @@ third value between the endpoints, and a third value whose window dipped
 shorter is the entire reason the two endpoints are not a proof. Sixty
 heights is about a second against the node the scanner already follows, so
 the common case closes immediately and the values that were really in force
-go into the param history at the heights they were in force from.
+go into the param history at the heights they were in force from. The read
+is bounded at about 3.6 hours of chain time: 5,000 heights at the 2.6 second
+blocks through app version 11, 16,250 at the 0.8 second blocks from 12.
+
+A range whose every height was read and whose retention window
+(`max(payment_promise_timeout, shard_retention)`) was the same at each one,
+and the same as before, is recorded with `window_unchanged` and holds
+nothing: only params no deadline depends on changed, so every deadline it
+covers is already right. The v12 upgrade changes the promise height window
+this way, with no event. Matching windows at the two ends of a range are not
+enough for this; a range that could not be read keeps its hold.
 
 While a range is open — the node could not answer, or the range is wider
 than one pass will read — every obligation it covers is **held**: the rows

@@ -253,6 +253,50 @@ func TestARangeTooWideToReadIsRecordedUnresolvable(t *testing.T) {
 	}
 }
 
+// The bound on one pass's reads is a span of chain time, about 3.6 hours,
+// so it follows the block pace of the block the check is made after: 5,000
+// heights through app version 11 (2.6 s blocks), 16,250 from 12 (0.8 s). A
+// range of 6,001 heights is left unread on 11, as it always was, and read
+// whole on 12.
+func TestTheVerifyBoundFollowsTheBlockPace(t *testing.T) {
+	for v, want := range map[uint64]int64{0: 5000, 10: 5000, 11: 5000, 12: 16250, 13: 16250} {
+		if got := maxVerifyHeightsAt(v); got != want {
+			t.Errorf("app version %d: bound %d, want %d", v, got, want)
+		}
+	}
+	old := params(10*time.Minute, 4*time.Hour, 13*time.Hour)
+	shorter := params(10*time.Minute, time.Hour, 13*time.Hour)
+	for _, c := range []struct {
+		app   uint64
+		want  string
+		reads int
+	}{
+		{11, ResolutionUnresolvable, 0},
+		{12, ResolutionVerified, 6001},
+	} {
+		t.Run(fmt.Sprintf("app %d", c.app), func(t *testing.T) {
+			s := &Scanner{log: NewLogger(10), chainID: "mocha-5", startHeight: 100, params: NewParamHistory(100, old), lastReconcile: 120, appVersion: c.app}
+			_, path := storeFor(t, s)
+			s.store.SetSettledCoverFrom(100)
+			reads := 0
+			s.reconcileParamsWith(6120, func() (fibretypes.Params, error) { return shorter, nil }, func(at int64) (fibretypes.Params, error) {
+				reads++
+				if at >= 3000 {
+					return shorter, nil
+				}
+				return old, nil
+			})
+			got := readUncertainty(t, path)
+			if len(got) != 1 || got[0].FromHeight != 121 || got[0].ToHeight != 6120 || got[0].Resolution != c.want {
+				t.Fatalf("records %+v, want one 121-6120 %s", got, c.want)
+			}
+			if reads != c.reads {
+				t.Fatalf("read %d height(s), want %d", reads, c.reads)
+			}
+		})
+	}
+}
+
 // The record is the only thing that makes a range knowable downstream, so
 // nothing may move past it until it is on disk. Before this, a failed
 // append was logged and the scanner carried on: the param history had
@@ -423,5 +467,104 @@ func TestAStopWhileARangeIsReadLeavesItForTheNextCheck(t *testing.T) {
 	}
 	if e := s.params.at(181, -1); e == nil || e.Params.ShardRetention != 4*time.Hour {
 		t.Fatalf("the history moved past a range nothing recorded: %+v", e)
+	}
+}
+
+// The v12 upgrade handler rescales payment_promise_height_window (1,000 to
+// 3,250) with no event. The deadline depends on the timeout and the
+// retention alone, so the range is recorded, the change is on the record,
+// and nothing is held: read at every height, the window never moved, and
+// there is no deadline to correct.
+func TestASilentChangeThatLeavesTheWindowAloneHoldsNothing(t *testing.T) {
+	old := params(10*time.Minute, 4*time.Hour, 13*time.Hour)
+	rescaled := old
+	rescaled.PaymentPromiseHeightWindow = 3250
+	s := &Scanner{log: NewLogger(10), chainID: "mocha-5", startHeight: 100, params: NewParamHistory(100, old), lastReconcile: 120}
+	_, path := storeFor(t, s)
+	s.store.SetSettledCoverFrom(100)
+
+	s.reconcileParamsWith(180, func() (fibretypes.Params, error) { return rescaled, nil }, func(at int64) (fibretypes.Params, error) {
+		if at >= 150 {
+			return rescaled, nil
+		}
+		return old, nil
+	})
+	got := readUncertainty(t, path)
+	if len(got) != 1 {
+		t.Fatalf("want one record, got %d", len(got))
+	}
+	u := got[0]
+	if u.Kind != UncertaintySilentChange || u.FromHeight != 121 || u.ToHeight != 180 || u.Direction != "unchanged" {
+		t.Fatalf("range = %s %d-%d direction %q, want silent_change 121-180 unchanged", u.Kind, u.FromHeight, u.ToHeight, u.Direction)
+	}
+	if u.Resolution != ResolutionVerified || len(u.Values) != 2 {
+		t.Fatalf("resolution = %q values = %+v", u.Resolution, u.Values)
+	}
+	if !u.WindowUnchanged || u.Holds() {
+		t.Fatalf("window_unchanged=%v holds=%v: a change no deadline depends on must hold nothing", u.WindowUnchanged, u.Holds())
+	}
+	if s.lastReconcile != 180 {
+		t.Fatalf("lastReconcile = %d, want 180", s.lastReconcile)
+	}
+	if e := s.params.at(150, 0); e == nil || e.Source != "verified" || e.Params.PaymentPromiseHeightWindow != 3250 {
+		t.Fatalf("history at 150 = %+v, want the verified rescaled value", e)
+	}
+	// A publication whose upload interval spans the change keeps its
+	// deadline and is not ambiguous.
+	creation := time.Unix(1_700_000_000, 0).UTC()
+	msu, _, basis, amb, ok := s.params.MustServeUntilForPromise(creation, 140, 170, 0)
+	if !ok || amb || !msu.Equal(creation.Add(4*time.Hour)) || strings.Contains(basis, "AMBIGUOUS") {
+		t.Fatalf("msu=%s amb=%v ok=%v basis=%q, want creation+4h and not ambiguous", msu, amb, ok, basis)
+	}
+}
+
+// The endpoints agreeing on the window is not a proof. A range the node
+// could not answer for, or one whose window dipped and came back between
+// the two checks, keeps its hold.
+func TestASilentChangeWithTheSameWindowAtBothEndsStillHoldsWithoutTheProof(t *testing.T) {
+	old := params(10*time.Minute, 4*time.Hour, 13*time.Hour)
+	shorter := params(10*time.Minute, time.Hour, 13*time.Hour)
+	rescaled := old
+	rescaled.PaymentPromiseHeightWindow = 3250
+
+	cases := []struct {
+		name   string
+		readAt func(int64) (fibretypes.Params, error)
+		want   string
+	}{
+		{"unresolvable", func(at int64) (fibretypes.Params, error) {
+			if at > 140 {
+				return fibretypes.Params{}, errors.New("height 141 is not available, lowest height is 160")
+			}
+			return old, nil
+		}, ResolutionUnresolvable},
+		{"dipped in between", func(at int64) (fibretypes.Params, error) {
+			switch {
+			case at >= 160:
+				return rescaled, nil
+			case at >= 140:
+				return shorter, nil
+			}
+			return old, nil
+		}, ResolutionVerified},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := &Scanner{log: NewLogger(10), chainID: "mocha-5", startHeight: 100, params: NewParamHistory(100, old), lastReconcile: 120}
+			_, path := storeFor(t, s)
+			s.store.SetSettledCoverFrom(100)
+			s.reconcileParamsWith(180, func() (fibretypes.Params, error) { return rescaled, nil }, c.readAt)
+			got := readUncertainty(t, path)
+			if len(got) != 1 {
+				t.Fatalf("want one record, got %d", len(got))
+			}
+			u := got[0]
+			if u.Direction != "unchanged" || u.Resolution != c.want {
+				t.Fatalf("direction %q resolution %q, want unchanged %q", u.Direction, u.Resolution, c.want)
+			}
+			if u.WindowUnchanged || !u.Holds() {
+				t.Fatalf("window_unchanged=%v holds=%v: without a read proving the window never moved the range must hold", u.WindowUnchanged, u.Holds())
+			}
+		})
 	}
 }

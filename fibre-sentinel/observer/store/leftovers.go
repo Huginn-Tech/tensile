@@ -74,6 +74,13 @@ func confirmationsEmpty(tx *sql.Tx) error {
 // each publication, in table order, rather than its record; the corrected
 // ones are a handful, found by their index. (A publication in both halves is
 // named twice, which an IN list does not mind.)
+//
+// The rule for what is ambiguous narrowed once: a build from before it
+// marked any params difference inside the upload interval, a build since
+// only a retention window that differs. The flag and the marker are still
+// written together by whichever build stamped the record, so the backfill
+// copies what each record says and re-derives nothing: a record marked under
+// the older rule stays marked.
 const ambiguousMarkedSQL = `SELECT promise_hash FROM publications WHERE must_serve_until_basis LIKE '%; AMBIGUOUS: %'
 	UNION ALL
 	SELECT promise_hash FROM publications WHERE corrected_at IS NOT NULL AND must_serve_until_basis_at_scan LIKE '%; AMBIGUOUS: %'`

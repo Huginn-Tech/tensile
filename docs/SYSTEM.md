@@ -174,7 +174,13 @@ transactions' is.
 `state.json` is **not** a record file: it is the scanner's current param
 history, scan gaps, host seed and frontier. Every export carries it as a
 snapshot because `sentinel-recompute` needs all four to redraw a verdict the
-way the observer drew it.
+way the observer drew it. The scanner writes it at a checkpoint, after the
+fsync of its record files: every 20 heights during a catch-up
+(`-checkpoint-every`); at the tip at once after a block that appended a
+line or changed a gap or the params history, and otherwise at most every 2
+seconds, so the 0.8 second blocks from app version 12 do not each cost a
+rewrite. Its status file carries the height of every block either way, and a
+crash before a pending checkpoint re-reads only blocks that wrote nothing.
 
 Dedupe keys make re-ingest a no-op: a publication by `settlement_tx_hash`, a
 probe by `(vantage, promise_hash, validator_address, scheduled_at)` (a later
@@ -1311,7 +1317,11 @@ from outside the celestia-app module.
     been; applying that is what releases a row. The two facts are
     `param_uncertainty.resolution` and `param_uncertainty.corrected_at`,
     and `holds` is derived from both. Conflating them released the rows
-    with the old deadline and the old fault still on them.
+    with the old deadline and the old fault still on them. The one range
+    that withholds nothing is a silent change read at every height whose
+    retention window never moved (`window_unchanged`): only params the
+    deadline does not depend on changed, as when the v12 upgrade rescales
+    the promise height window, so there is nothing to correct.
 13. **No verdict is published against a deadline the observer cannot vouch
     for.** A publication whose upload interval overlaps an unclosed
     `param_uncertainty` range publishes `RETENTION_UNVERIFIED` in place of

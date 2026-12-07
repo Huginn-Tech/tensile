@@ -205,6 +205,11 @@ func (c *Corrector) correctRange(ctx context.Context, u scan.ParamUncertainty, b
 			unreached++
 			continue
 		}
+		// The basis carries "; AMBIGUOUS: " by the scanner's rule, which a
+		// change to a param the deadline does not depend on no longer meets:
+		// only a retention window that differs inside the upload interval
+		// does. A range that changed nothing else never reaches here, since
+		// it holds nothing (scan.ParamUncertainty.WindowUnchanged).
 		recomputed, _, basis, _, ok := hist.MustServeUntilForPromise(
 			p.CreationTimestamp, p.PromiseHeight, p.SettlementHeight, p.SettlementTxIndex)
 		if !ok {

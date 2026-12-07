@@ -80,7 +80,17 @@ type Store struct {
 	settled []int64
 	// coverFrom is the first height settled can speak for.
 	coverFrom int64
+	// appends counts the lines this process appended to any record file,
+	// so the scanner can tell a block that wrote something from one that
+	// did not (Appends).
+	appends uint64
 }
+
+// Appends is how many lines this process has appended to the record files:
+// publications, payments, failed transactions, transaction costs, host
+// registrations and params ranges. A line skipped as already on record is
+// not counted.
+func (s *Store) Appends() uint64 { return s.appends }
 
 // CountSettledBetween counts the publications this process appended whose
 // settlement height lies in [from, to].
@@ -123,6 +133,7 @@ func (s *Store) AppendParamUncertainty(u ParamUncertainty) error {
 		s.uncSeen = map[string]bool{}
 	}
 	s.uncSeen[k] = true
+	s.appends++
 	return nil
 }
 
@@ -460,6 +471,7 @@ func (s *Store) AppendPublication(p Publication) error {
 	}
 	s.seen[p.SettlementTxHash] = true
 	s.settled = append(s.settled, p.SettlementHeight)
+	s.appends++
 	return nil
 }
 
@@ -472,7 +484,11 @@ func (s *Store) AppendHostEvent(e HostEvent) error {
 	if err != nil {
 		return err
 	}
-	return appendLine(&s.hostFile, filepath.Join(s.dir, "host_history.jsonl"), b)
+	if err := appendLine(&s.hostFile, filepath.Join(s.dir, "host_history.jsonl"), b); err != nil {
+		return err
+	}
+	s.appends++
+	return nil
 }
 
 // appendLine appends b and a newline to the record file at path through
@@ -539,6 +555,7 @@ func (s *Store) AppendPayment(p Payment) error {
 		return fmt.Errorf("write payment: %w", err)
 	}
 	s.paySeen[p.DedupeKey] = true
+	s.appends++
 	return nil
 }
 
@@ -586,6 +603,7 @@ func (s *Store) AppendFailedTxLine(r failedtx.Record, line []byte) error {
 		s.failSeen = map[string]int64{}
 	}
 	s.failSeen[r.DedupeKey] = r.Height
+	s.appends++
 	return nil
 }
 
@@ -645,6 +663,7 @@ func (s *Store) AppendTxCostLine(r txcost.Record, line []byte) error {
 		s.costSeen = map[string]int64{}
 	}
 	s.costSeen[r.DedupeKey] = r.Height
+	s.appends++
 	return nil
 }
 

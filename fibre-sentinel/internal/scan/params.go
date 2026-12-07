@@ -67,6 +67,14 @@ func LoadParamHistory(entries []ParamEntry) *ParamHistory {
 // Entries returns the entries oldest first (for persistence).
 func (h *ParamHistory) Entries() []ParamEntry { return append([]ParamEntry(nil), h.entries...) }
 
+// Len is the number of entries; a nil history has none.
+func (h *ParamHistory) Len() int {
+	if h == nil {
+		return 0
+	}
+	return len(h.entries)
+}
+
 func (h *ParamHistory) sort() {
 	// insertion sort: the list is tiny and almost always already ordered.
 	for i := 1; i < len(h.entries); i++ {
@@ -164,6 +172,13 @@ func (h *ParamHistory) MustServeUntil(creation time.Time, settlementHeight int64
 //
 // If no history entry covers the promise height (the scan started after it),
 // only the settlement params are used.
+//
+// A record is AMBIGUOUS only when the retention window itself differs
+// between the candidates: the deadline depends on the params through
+// max(payment_promise_timeout, shard_retention) alone, so a change to any
+// other param (the withdrawal delay, the storage budget, the promise height
+// window the v12 upgrade rescales without an event) leaves every candidate
+// giving the same deadline, and there is nothing to be ambiguous about.
 func (h *ParamHistory) MustServeUntilForPromise(creation time.Time, promiseHeight, settlementHeight int64, settlementTxIndex int) (msu time.Time, snap ParamsSnapshot, basis string, ambiguous bool, ok bool) {
 	at := h.at(settlementHeight, settlementTxIndex)
 	if at == nil {
@@ -202,7 +217,7 @@ func (h *ParamHistory) MustServeUntilForPromise(creation time.Time, promiseHeigh
 		if c == at {
 			continue
 		}
-		if !paramsEqual(c.Params, at.Params) {
+		if retentionWindow(c.Params) != retentionWindow(at.Params) {
 			differs = true
 		}
 		early, earlyBasis := windowFrom(c.Params, creation)
@@ -220,15 +235,19 @@ func (h *ParamHistory) MustServeUntilForPromise(creation time.Time, promiseHeigh
 }
 
 func windowFrom(p fibretypes.Params, creation time.Time) (time.Time, string) {
-	timeout := p.PaymentPromiseTimeout
-	retention := p.ShardRetention
-	window := timeout
-	if retention > window {
-		window = retention
-	}
-	basis := "creation_timestamp + max(payment_promise_timeout=" + timeout.String() +
-		", shard_retention=" + retention.String() + ") = creation + " + window.String()
+	window := retentionWindow(p)
+	basis := "creation_timestamp + max(payment_promise_timeout=" + p.PaymentPromiseTimeout.String() +
+		", shard_retention=" + p.ShardRetention.String() + ") = creation + " + window.String()
 	return creation.Add(window).UTC(), basis
+}
+
+// retentionWindow is max(PaymentPromiseTimeout, ShardRetention): the only
+// part of a params value must_serve_until depends on.
+func retentionWindow(p fibretypes.Params) time.Duration {
+	if p.ShardRetention > p.PaymentPromiseTimeout {
+		return p.ShardRetention
+	}
+	return p.PaymentPromiseTimeout
 }
 
 func itoa64(v int64) string { return strconv.FormatInt(v, 10) }

@@ -19,7 +19,9 @@
 #                         the 2.6 s blocks through app v11 and about 18,000 at
 #                         the 0.8 s blocks from v12
 #   abci_query?height=    x/fibre params at every height of a params-uncertainty
-#                         range, up to 5000 heights back (scan.maxVerifyHeights)
+#                         range, up to 5,000 heights back through app v11 and
+#                         16,250 from v12 (scan.maxVerifyHeightsAt: about 3.6
+#                         hours at either pace)
 #
 # A node pruned tighter than that records scan gaps, holds verdicts and leaves
 # blobs unread (NOT_PROBED), and the site says so, but the operator should
@@ -46,7 +48,7 @@
 #                 about 5,500; also the scanner's 1,000 promise window + 5000
 #                 uncertainty verify) and 22000 from v12 (the same 4 hours at
 #                 0.8 s blocks, about 18,000, with room; it also covers the
-#                 3,250 promise window + 5000). Below v12 a node that keeps
+#                 3,250 promise window + 16,250). Below v12 a node that keeps
 #                 fewer than 22000 gets a warning, not a failure
 #
 # Exit 0 when every check passes, 1 otherwise. Needs curl and python3.

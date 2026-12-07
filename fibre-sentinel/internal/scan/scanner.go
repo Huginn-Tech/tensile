@@ -111,6 +111,24 @@ type Scanner struct {
 	// far gone, and Run records them at once (crossHole) instead of asking
 	// for each one.
 	hole *ErrHeightUnavailable
+	// resultsGoneTo is the last height declared unavailable because the
+	// node never kept its block_results (retryRPCAt, resultsGone), zero when
+	// none. The height after it, answered the same way, is in the same run
+	// and is declared at once.
+	resultsGoneTo int64
+
+	// checkpointedTo and checkpointedAt are the height the last checkpoint
+	// covered and when it was written; scannedTo is the newest height
+	// processed. At the tip a block that changed nothing a checkpoint
+	// writes leaves its checkpoint pending for up to tipCheckpointEvery.
+	checkpointedTo int64
+	checkpointedAt time.Time
+	scannedTo      int64
+
+	// appVersion is the app version of the newest block read (its header),
+	// zero before the first. It sets the bounds that follow the block pace
+	// (maxVerifyHeightsAt).
+	appVersion uint64
 
 	// fibreInactive is set when the x/fibre module does not answer queries
 	// (the chain is on an app version before Fibre). The scanner keeps
@@ -276,6 +294,7 @@ func (s *Scanner) Run(parent context.Context) error {
 				}
 				s.log.Fatalf("run deadline hit mid-scan at height %d: %v", h, err)
 			}
+			before := s.recordMark()
 			n := s.processBlock(ctx, h)
 			if n == blockStopped {
 				// the stop came while the block was being read: nothing of h is written, so the scan stops at h-1
@@ -298,10 +317,26 @@ func (s *Scanner) Run(parent context.Context) error {
 				}
 			}
 			next = h + 1
+			s.scannedTo = h
 			sinceCheckpoint++
-			if sinceCheckpoint >= s.cfg.CheckpointEvery || h == target {
-				s.checkpoint(next - 1)
+			switch {
+			case sinceCheckpoint >= s.cfg.CheckpointEvery:
+				s.checkpoint(h)
 				sinceCheckpoint = 0
+			case h == target:
+				// At the tip. A block that appended a line or changed
+				// what state.json holds is checkpointed at once, as every
+				// block was; one that changed nothing waits, so 0.8 s
+				// blocks do not cost three fsyncs and a state.json rewrite
+				// each on a disk shared with a validator. The status
+				// file's height still follows every block: the API's tip
+				// falls back on it.
+				if s.tipCheckpointDue(before) {
+					s.checkpoint(h)
+					sinceCheckpoint = 0
+				} else {
+					s.status.Progress(h)
+				}
 			}
 		}
 
@@ -318,6 +353,9 @@ func (s *Scanner) Run(parent context.Context) error {
 				return s.stopClean(next-1, "signal", totalPubs)
 			}
 			s.log.Fatalf("follow wait: %v", err)
+		}
+		if s.checkpointedTo == next-1 {
+			sinceCheckpoint = 0 // the wait wrote the pending checkpoint
 		}
 		target = newTarget
 		if s.cfg.MaxHeight > 0 && s.cfg.MaxHeight < target {
@@ -595,7 +633,54 @@ func (s *Scanner) checkpoint(lastScanned int64) {
 	}); err != nil {
 		s.log.Fatalf("save state: %v", err)
 	}
+	s.checkpointedTo, s.checkpointedAt = lastScanned, time.Now()
 	s.status.Progress(lastScanned)
+}
+
+// tipCheckpointEvery is the longest a block at the tip that changed nothing
+// a checkpoint writes waits for one. At the 2.6 s blocks through app
+// version 11 nearly every block still gets its own; at the 0.8 s blocks from
+// 12 about every third does, and every block that appended anything gets
+// one at once.
+var tipCheckpointEvery = 2 * time.Second
+
+// recordMark is what a block can change that a checkpoint writes or makes
+// durable: the lines appended to the record files (publications, payments,
+// failed transactions, transaction costs, host registrations, params
+// ranges), the scan gaps and the params history.
+type recordMark struct {
+	appends uint64
+	gaps    int
+	gapTo   int64
+	params  int
+}
+
+func (s *Scanner) recordMark() recordMark {
+	m := recordMark{gaps: len(s.gaps), params: s.params.Len()}
+	if s.store != nil {
+		m.appends = s.store.Appends()
+	}
+	if n := len(s.gaps); n > 0 {
+		m.gapTo = s.gaps[n-1].To
+	}
+	return m
+}
+
+// tipCheckpointDue reports whether the block just processed at the tip is
+// checkpointed now: it changed something since before (recordMark), or the
+// last checkpoint is tipCheckpointEvery old. The record is the same either
+// way. A crash before a pending checkpoint re-reads at most those few blocks
+// on restart, which append nothing, since they appended nothing.
+func (s *Scanner) tipCheckpointDue(before recordMark) bool {
+	return s.recordMark() != before || time.Since(s.checkpointedAt) >= tipCheckpointEvery
+}
+
+// flushCheckpoint writes the checkpoint a block at the tip left pending,
+// once it is due.
+func (s *Scanner) flushCheckpoint() {
+	if s.scannedTo > s.checkpointedTo && time.Since(s.checkpointedAt) >= tipCheckpointEvery {
+		s.checkpoint(s.scannedTo)
+	}
 }
 
 // recordGap notes a height the node could not serve and lets the scan move
@@ -719,6 +804,10 @@ func (s *Scanner) waitForHeight(ctx context.Context, want int64) (int64, error) 
 		if tip >= want {
 			return tip, nil
 		}
+		// No new block yet: the checkpoint the last one left pending is
+		// written once it is due, so a chain that stops making blocks does
+		// not leave state.json behind the scan for as long as it stops.
+		s.flushCheckpoint()
 		s.status.Set("chain_tip", tip)
 		// Caught up, the tip is the block just scanned and its time is known:
 		// the dashboard's block ticker reads both from this file every few
@@ -819,7 +908,9 @@ var unavailableGrace = 10 * time.Minute
 // promise and its settlement through app version 11, 3,250 blocks from 12 —
 // took a week to cross, one height at a time,
 // with the feed stopped throughout. A hole below the node's oldest block
-// pays no grace at all (retryRPCAt, crossHole).
+// pays no grace at all (retryRPCAt, crossHole), and neither does a height
+// whose block_results the node never kept right after one declared
+// unavailable for that reason (retryRPCAt, resultsGoneTo).
 var unavailableRunGrace = 20 * time.Second
 
 // unavailableWait is the wait between two asks for a height the node says
@@ -883,7 +974,9 @@ func (s *Scanner) retryRPCAt(ctx context.Context, what string, height int64, fn 
 				s.log.Printf("%s: recovered after %d attempts, %s", what, attempt+1, time.Since(start).Round(time.Second))
 			}
 			// The run of unavailable heights, if there was one, is over: the
-			// next hole is judged on the full grace again.
+			// next hole is judged on the full grace again. (A run of results
+			// the node never kept is kept by height instead, resultsGoneTo:
+			// the block read of each of its heights succeeds.)
 			s.unavailableRun = 0
 			return nil
 		}
@@ -936,13 +1029,41 @@ func (s *Scanner) retryRPCAt(ctx context.Context, what string, height int64, fn 
 				tipRace = true
 			}
 		}
-		unavailable := IsHeightUnavailable(err) || (resultsGone && IsResultsMissing(err))
+		gone := resultsGone && IsResultsMissing(err)
+		// The height before this one was declared unavailable for the same
+		// reason, results the node never kept, after the full grace, and
+		// /status puts this one below the tip as well: it is the same run,
+		// and no wait changes the answer, as below the node's oldest block.
+		// Under a grace per height, each one cost the full ten minutes (the
+		// block read before it succeeds and ends the run the run grace
+		// keys on), so an hour of discarded results at the 0.8 second
+		// blocks from app version 12, 4,500 heights, took weeks to cross
+		// with the feed stopped. The gaps are the same ones. What each
+		// height of the run still costs is unchanged: its gap lost events,
+		// so the next height re-reads the bonded registry before its own
+		// read (maybeReseedHosts) and records every registration again:
+		// one host_history line each, and one entry each in the host
+		// history, which add sorts whole and every checkpoint writes whole
+		// into state.json from then on. 4,500 heights with 100
+		// registrations are 450,000 entries. That load was spread over ten
+		// minutes a height and now comes back to back; a run listed in
+		// -skip-heights, like a hole below the node's oldest block
+		// (crossHole), costs one re-read, after it.
+		if gone && s.resultsGoneTo > 0 && height == s.resultsGoneTo+1 {
+			s.unavailableRun++
+			s.resultsGoneTo = height
+			return &ErrHeightUnavailable{Height: height, Err: err}
+		}
+		unavailable := IsHeightUnavailable(err) || gone
 		grace := unavailableGrace
 		if s.unavailableRun > 0 {
 			grace = unavailableRunGrace
 		}
 		if unavailable && time.Since(start) >= grace {
 			s.unavailableRun++
+			if gone {
+				s.resultsGoneTo = height
+			}
 			return &ErrHeightUnavailable{Height: height, Err: err}
 		}
 		wait := rpcBackoff(attempt)
@@ -1244,6 +1365,20 @@ func (s *Scanner) reconcileParamsWith(h int64, readState func() (fibretypes.Para
 				h, since+1, h)
 			return
 		}
+		// Only params the deadline does not depend on changed, and reading
+		// every height proved the window never moved in between: the range
+		// is still recorded, so the change is on the record, but it holds no
+		// verdict, as there is no deadline to correct. The v12 upgrade
+		// handler rescales payment_promise_height_window this way, with no
+		// event; held, that range kept its verdicts back until the
+		// collector's next pass for nothing. Endpoints alone do not prove
+		// it: a window that dipped and came back between two checks is the
+		// very case the exhaustive read exists for, so an unresolvable range
+		// keeps its hold.
+		if cur != nil && direction == "unchanged" && windowNeverMoved(u, retentionWindow(cur.Params)) {
+			u.WindowUnchanged = true
+			detail = "unchanged: only params the deadline does not depend on changed, so no recorded must_serve_until is wrong"
+		}
 		// The record is the only thing that makes this range knowable to
 		// anything downstream, and nothing here may move past it until it
 		// is on disk. So neither the param history nor the reconcile
@@ -1279,7 +1414,37 @@ func (s *Scanner) reconcileParamsWith(h int64, readState func() (fibretypes.Para
 // record, where the range can be the whole scan. Beyond it the range is
 // recorded unresolvable and its verdicts stay held, which is the honest
 // answer: the observer did not read those heights.
-const maxVerifyHeights = 5000
+//
+// The bound is meant as a span of chain time, about 3.6 hours, and blocks
+// set it: 5,000 heights at the 2.6 second blocks through app version 11,
+// 16,250 at the 0.8 second blocks from 12 (maxVerifyHeightsV12, the same
+// 3.25 times v12 itself scales its block-count values by). Kept at 5,000
+// from 12, a range covered about 67 minutes. Which one applies follows the
+// app version of the block the check is made after (maxVerifyHeightsAt), so
+// a range found on a chain still on 11 is judged exactly as before. The
+// read is inline: 16,250 heights is up to 16,250 sequential queries
+// (minutes) while the scan stands still, and the scan can fall behind
+// enough to trip /v1/health's scanner_lag until it catches up. That is
+// accepted for a case this rare (an outage of state reads while blocks are
+// still read, or a first check with no marker on record) over holding the
+// verdicts of a range the node could have closed.
+const (
+	maxVerifyHeights    = 5000
+	maxVerifyHeightsV12 = 16250
+)
+
+// fastBlockAppVersion is the app version the 0.8 second block floor starts
+// at (celestia-app v12's dynamic timeout commit).
+const fastBlockAppVersion = 12
+
+// maxVerifyHeightsAt is the bound for a check made after a block that ran
+// under appVersion.
+func maxVerifyHeightsAt(appVersion uint64) int64 {
+	if appVersion >= fastBlockAppVersion {
+		return maxVerifyHeightsV12
+	}
+	return maxVerifyHeights
+}
 
 // resolveUncertainty tries to close a range the only way it can be closed:
 // by reading x/fibre params at every height in it. A bisection would locate
@@ -1306,11 +1471,11 @@ func (s *Scanner) resolveUncertainty(u *ParamUncertainty, readAt func(int64) (fi
 	}
 	span := to - from + 1
 	now := time.Now().UTC()
-	if span > maxVerifyHeights {
+	if limit := maxVerifyHeightsAt(s.appVersion); span > limit {
 		u.Resolution = ResolutionUnresolvable
 		u.ResolvedAt = &now
 		u.ResolveMethod = "exhaustive_read"
-		u.ResolveError = fmt.Sprintf("the range is %d heights, over the %d this scanner will read in one pass; nothing was read, so nothing is proven", span, maxVerifyHeights)
+		u.ResolveError = fmt.Sprintf("the range is %d heights, over the %d this scanner will read in one pass; nothing was read, so nothing is proven", span, limit)
 		return true
 	}
 	var values []ResolvedValue
@@ -1354,9 +1519,28 @@ func (s *Scanner) resolveUncertainty(u *ParamUncertainty, readAt func(int64) (fi
 	return true
 }
 
+// windowNeverMoved reports whether a range was read at every height
+// (verified) and every value read there gives the retention window w.
+func windowNeverMoved(u ParamUncertainty, w time.Duration) bool {
+	if u.Resolution != ResolutionVerified || len(u.Values) == 0 {
+		return false
+	}
+	for _, v := range u.Values {
+		if retentionWindow(v.Params.toParams()) != w {
+			return false
+		}
+	}
+	return true
+}
+
 func (u ParamUncertainty) resolutionNote() string {
 	switch u.Resolution {
 	case ResolutionVerified:
+		if u.WindowUnchanged {
+			return fmt.Sprintf("params were read at all %d heights in the range (%d distinct value(s)) and the retention window was the same at every one, "+
+				"so no deadline it covers moves and it holds no verdict",
+				u.HeightsRead, len(u.Values))
+		}
 		return fmt.Sprintf("params were read at all %d heights in the range (%d distinct value(s)), so the deadlines it covers can be corrected; "+
 			"its obligations stay held until the collector has applied those corrections",
 			u.HeightsRead, len(u.Values))
@@ -1492,6 +1676,7 @@ func (s *Scanner) processBlock(ctx context.Context, h int64) int {
 	// The frontier on the chain's clock, persisted with the next checkpoint:
 	// the deferred shadow verdict is drawn against it.
 	s.lastBlockTime = blk.Time.UTC()
+	s.appVersion = blk.AppVersion
 	// The first block run at FibreAppVersion is the first whose state holds
 	// x/fibre and x/valaddr: seed both there, once, instead of waiting for
 	// the next inactiveRetryEvery boundary with activation already past.

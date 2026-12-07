@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -167,5 +168,18 @@ func TestASilentChangeWithholdsUntilItsCorrectionsLand(t *testing.T) {
 		if got := u.Holds(); got != c.want {
 			t.Errorf("%s/%q holds = %v, want %v", c.kind, c.resolution, got, c.want)
 		}
+	}
+	// A silent change proven to leave the retention window alone holds
+	// nothing; a record from before the field existed decodes it false and
+	// holds as it always did.
+	if u := (ParamUncertainty{Kind: UncertaintySilentChange, Resolution: ResolutionVerified, WindowUnchanged: true}); u.Holds() {
+		t.Error("a silent change that moved no window must not hold")
+	}
+	var old ParamUncertainty
+	if err := json.Unmarshal([]byte(`{"schema_version":1,"kind":"silent_change","direction":"unchanged","resolution":"verified"}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if !old.Holds() {
+		t.Error("a record written before window_unchanged existed must keep its hold")
 	}
 }

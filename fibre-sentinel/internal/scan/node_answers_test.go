@@ -568,3 +568,63 @@ func TestARunOfUnavailableHeightsCostsTheRunGraceNotMore(t *testing.T) {
 		t.Fatalf("a height in a run cost %s with a run grace of %s", took, unavailableRunGrace)
 	}
 }
+
+// A run of heights whose block_results the node never kept (it made them
+// with storage.discard_abci_responses = true): the first pays the full
+// grace, and each height right after it, answered the same way below the
+// tip, is unavailable at once. The block read of each height succeeds in
+// between, which ends the run the run grace keys on, so each one cost the
+// full grace: an hour of such heights at 0.8 s blocks took weeks. The gaps
+// are the same ones. A height that does not follow the run starts over.
+func TestARunOfResultsTheNodeNeverKeptIsCrossedAtOnce(t *testing.T) {
+	node := newRPCNode(t, func(method string, height int64) (any, string) {
+		switch method {
+		case "status":
+			return statusJSON(1, 1000), ""
+		case "block_results":
+			return nil, fmt.Sprintf("could not find results for height #%d", height)
+		}
+		return nil, "unexpected " + method
+	})
+	s := scannerOn(t, node.srv.URL)
+	prev, prevRun := unavailableGrace, unavailableRunGrace
+	unavailableGrace, unavailableRunGrace = time.Second, time.Second
+	defer func() { unavailableGrace, unavailableRunGrace = prev, prevRun }()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	read := func(h int64) time.Duration {
+		t.Helper()
+		// processBlock reads the block first, and that read succeeds
+		if err := s.retryRPCAt(ctx, fmt.Sprintf("fetch block %d", h), h, func() error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		err := s.retryRPCAt(ctx, fmt.Sprintf("fetch block_results %d", h), h, func() error {
+			_, err := s.chain.BlockResults(ctx, h)
+			return err
+		})
+		var ue *ErrHeightUnavailable
+		if !errors.As(err, &ue) || ue.Height != h || !s.recordGap(h, err, time.Time{}) {
+			t.Fatalf("height %d: %v", h, err)
+		}
+		return time.Since(start)
+	}
+	if took := read(500); took < time.Second {
+		t.Fatalf("the first height of the run took %s, want the full grace", took)
+	}
+	for h := int64(501); h <= 503; h++ {
+		if took := read(h); took > 500*time.Millisecond {
+			t.Fatalf("height %d, in the run, took %s", h, took)
+		}
+	}
+	if n := node.count("block_results"); n < 5 {
+		t.Fatalf("block_results asked %d times, want several for the first height and one for each after", n)
+	}
+	if took := read(600); took < time.Second {
+		t.Fatalf("a height that does not follow the run took %s, want the full grace", took)
+	}
+	if len(s.gaps) != 2 || s.gaps[0].From != 500 || s.gaps[0].To != 503 || s.gaps[1].From != 600 || s.gaps[1].To != 600 {
+		t.Fatalf("gaps %+v, want 500-503 and 600", s.gaps)
+	}
+}
