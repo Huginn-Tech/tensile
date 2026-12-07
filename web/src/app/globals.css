@@ -1537,7 +1537,10 @@ a.rb-c { pointer-events: auto; }
 /* while a move plays, a row's ends fade, so places slide in and out of view softly */
 .rb-grid.rb-moving .rb-row { -webkit-mask-image: linear-gradient(90deg, transparent, #000 7px, #000 calc(100% - 7px), transparent); mask-image: linear-gradient(90deg, transparent, #000 7px, #000 calc(100% - 7px), transparent); }
 a.rb-c:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; z-index: 1; }
-/* an arrival: its square comes in lit and glowing, then cools to the settled tone over 1.4 s; once per read */
+/* an arrival: its square comes in lit and glowing, then cools to the settled tone over 1.4 s; once per read. Where
+   blocks come faster than that (0.8 s from app v12) the grid sets a shorter glow on the element, three quarters of a
+   block or, for a place that comes into view late in its block, what is left of the block (RecentBlobs.tsx), so a
+   blob in every block is a glow a block */
 .rb-glow { position: absolute; inset: 0; border-radius: inherit; background: var(--rb-lit); box-shadow: 0 0 14px 1px var(--rb-glow); opacity: 0; pointer-events: none; animation: rb-glow 1.4s ease-out both; }
 @keyframes rb-glow { 0% { opacity: 1; } 35% { opacity: .75; } 100% { opacity: 0; } }
 
@@ -1633,7 +1636,10 @@ a.rb-c:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; z-
 .bt-dot.ok { background: var(--ok); } .bt-dot.hold { background: var(--hold); } .bt-dot.none { background: var(--neutral); }
 .bt-dot.beat { animation: bt-breathe 1.8s ease-in-out 1; }
 /* the block: a small cube in the muted grey that lights in the accent once on each new block; amber when the newest
-   block is over thirty seconds old, grey when the API does not answer */
+   block is over thirty seconds old, grey when the API does not answer. The 1.8 s of a beat (the cube's, and the dot's
+   above) is its length while a block takes longer than that, about 2.6 s through app v11; where blocks come faster
+   (0.8 s from v12) the page sets a shorter one on the element, three quarters of a block (Chrome.tsx, beatStyle), so
+   the cube is dark again before the next block lights it */
 .bt-ic { flex: none; display: inline-flex; color: var(--text-3); }
 .bt-ic.hold { color: var(--hold); }
 .bt-ic.none { color: var(--neutral); }

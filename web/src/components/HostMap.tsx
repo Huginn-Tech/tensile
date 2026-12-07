@@ -414,11 +414,12 @@ function useBurst(fx: React.RefObject<HTMLCanvasElement | null>, motion: boolean
     if (burst && fx.current) burst.size(fx.current.clientWidth, fx.current.clientHeight, window.devicePixelRatio || 1);
     const f = new Flasher();
     let backAt = 0;
-    const show = (fl: Flash | null) => {
+    // within: the longest the move's slide takes on the grid (Arrival), so the run ends with it, before the next block's
+    const show = (fl: Flash | null, within?: number) => {
       if (!fl || !burst || document.hidden || fl.endorsers.length === 0) return;
       const owners = latest.current.owners();
       const bursts = burstsOf(fl).map((es) => [...placesOf(es, owners).places].map(([id, n]) => ({ id, n })));
-      burst.run(bursts, slide(fl.blobs.length, fl.blobs.length).ms / bursts.length);
+      burst.run(bursts, slide(fl.blobs.length, fl.blobs.length, within).ms / bursts.length);
     };
     const off = onArrival((a) => {
       latest.current.onMove(a);
@@ -430,7 +431,7 @@ function useBurst(fx: React.RefObject<HTMLCanvasElement | null>, motion: boolean
       // the grid's read brought each blob's endorsers: recorded at once, so the move flashes in its own frame
       let fl = flash;
       for (const h of ask) fl = f.record(h, block.find((b) => b.promise_hash === h)?.endorsers ?? null) ?? fl;
-      show(fl);
+      show(fl, a.within);
     });
     // the page's tip (lib/tip.ts), without a render of its own: the chain's height once the page is shown again
     const offTip = onTip((fr) => {

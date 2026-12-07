@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { useTip, onTip } from "@/lib/tip";
+import { blockPace, useTip, onTip } from "@/lib/tip";
 import { int } from "@/lib/api";
 import { OTHER_SITE } from "@/lib/site";
-import { Mark, CelestiaMark } from "@/components/Chrome";
+import { Mark, CelestiaMark, beatStyle } from "@/components/Chrome";
 import { see, expectedAt, parts, type Seen } from "@/lib/countdown";
 
 /**
@@ -113,7 +113,7 @@ function Countdown() {
           ))}
         </div>
         <dl className="lc-facts">
-          <div><dt>Current block</dt><dd>{h ? <><i key={beat} className={`bt-dot ok${beat ? " beat" : ""}`} aria-hidden="true" />{int(h)}</> : <span className="wait">00,000,000</span>}</dd></div>
+          <div><dt>Current block</dt><dd>{h ? <><i key={beat} className={`bt-dot ok${beat ? " beat" : ""}`} style={beat ? beatStyle(blockPace()) : undefined} aria-hidden="true" />{int(h)}</> : <span className="wait">00,000,000</span>}</dd></div>
           <div><dt>Activation block</dt><dd>{int(TARGET)}</dd></div>
           <div><dt>Blocks to go</dt><dd>{togo != null ? int(togo) : <span className="wait">00,000</span>}</dd></div>
           <div><dt>Expected around</dt><dd>{reached ? "Now" : due ? "Any moment" : atMin != null ? <>{UTC(atMin)}<small>{LOCAL(atMin)} your time</small></> : <span className="wait">Oct 00, 00:00 UTC</span>}</dd></div>

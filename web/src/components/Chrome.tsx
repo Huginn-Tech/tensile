@@ -1,9 +1,10 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useApi, type Meta, int, ago, since, span, utcWord } from "@/lib/api";
-import { useTip } from "@/lib/tip";
+import { blockPace, useTip } from "@/lib/tip";
+import { paced } from "@/lib/blockpace";
 import { ANALYTICS, SOURCE_URL, DISPUTE_URL } from "@/lib/site";
 import { usePhone } from "@/lib/phone";
 import HeaderSearch from "@/components/HeaderSearch";
@@ -102,6 +103,18 @@ export function netName(id: string | undefined): string {
 const NET_WAIT = process.env.NEXT_PUBLIC_NETWORK_LABEL ? `${process.env.NEXT_PUBLIC_NETWORK_LABEL}-5` : "Mainnet";
 const HEIGHT_WAIT = process.env.NEXT_PUBLIC_NETWORK_LABEL ? "0,000,000" : "00,000,000";
 
+/** a light once a block, at the pace it was drawn for: globals.css, .bt-ic.beat (the header's cube) and .bt-dot.beat (the countdown's dot) */
+const BEAT_MS = 1800;
+/**
+ * A beat's length as its element's style, where the chain's blocks (blockMs each: blockPace, lib/tip.ts) come faster
+ * than BEAT_MS fits in (paced, lib/blockpace.ts: three quarters of a block); otherwise nothing, and the stylesheet's
+ * length stands. With reduced motion the stylesheet plays no beat, whatever its length.
+ */
+export function beatStyle(blockMs: number): CSSProperties | undefined {
+  const ms = paced(BEAT_MS, blockMs);
+  return ms < BEAT_MS ? { animationDuration: `${ms}ms` } : undefined;
+}
+
 /**
  * The network chip: which chain this observer watches, with the observer's
  * own state as its dot. It opens as a menu of where else to go: each sibling
@@ -165,6 +178,13 @@ function NetworkChip({ meta, error, theme, flip }: { meta: Meta | null; error: s
  * the block is over thirty seconds old (a halted chain, or an observer that
  * stopped reading) and grey when the API does not answer. Until Fibre is
  * live it also counts down to the upgrade that brings it.
+ *
+ * The cube's light takes 1.8 s (globals.css, .bt-ic.beat), which fits in a
+ * block through app v11 (about 2.6 s). From v12 a block comes every 0.8 s:
+ * a light that long would start again before it had faded, and the cube
+ * would stay lit. So the light is cut to three quarters of a block where
+ * the chain's pace asks for it (beatStyle): 0.6 s at 0.8 s, lit and dark
+ * again once a block.
  */
 function BlockTicker({ meta }: { meta: Meta | null }) {
   const { data: tip, error, fetchedAt } = useTip();
@@ -194,7 +214,7 @@ function BlockTicker({ meta }: { meta: Meta | null }) {
   ].filter(Boolean).join(" · ");
   return (
     <span className="blocktick" title={title}>
-      <i key={tip.height} className={"bt-ic " + dot + (dot === "ok" ? " beat" : "")} aria-hidden="true">{CUBE}</i>
+      <i key={tip.height} className={"bt-ic " + dot + (dot === "ok" ? " beat" : "")} style={dot === "ok" ? beatStyle(blockPace()) : undefined} aria-hidden="true">{CUBE}</i>
       <span className="sr-only">Block</span>
       <span className="bt-n">{int(tip.height)}</span>
       {countdown && <span className="soon">Fibre in {countdown}</span>}
