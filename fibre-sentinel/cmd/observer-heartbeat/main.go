@@ -4,6 +4,15 @@
 // network overview's "reachable now" and "TLS identity" columns are built
 // from on days when a validator has no assignment to probe.
 //
+// celestia-app v12's Fibre client connects in plaintext first and never sees
+// the certificate. That path comes with the v12 Fibre binaries; the heartbeat
+// switches to it at app version 12 (probe.PlaintextAppVersion). The chain's
+// app version is read once per round, and while it is at or above 12 an
+// endpoint whose handshake or certificate failed with TCP connected is asked
+// once more on one new plaintext connection, opened after the first is closed
+// (probe.Input.PlaintextFallback). Below 12 no such connection is opened and
+// every record is what it was.
+//
 // Output: <data-dir>/reachability.jsonl, one probe.Measurement per line with
 // an empty promise_hash and schedule_label "heartbeat". observer-collector
 // ingests it into the reachability table.
@@ -26,6 +35,7 @@ import (
 
 	"github.com/cosmos/cosmos-sdk/types/bech32"
 
+	assign "github.com/plsgiveup/fibre/fibre-assign"
 	"github.com/plsgiveup/fibre/fibre-sentinel/internal/probe"
 	"github.com/plsgiveup/fibre/fibre-sentinel/internal/record"
 	"github.com/plsgiveup/fibre/fibre-sentinel/internal/scan"
@@ -75,8 +85,10 @@ func main() {
 	// Run bounds every step of a request, the connect as a whole too; this
 	// bounds the request, so that no endpoint can hold a round past it. A
 	// request it cuts short is recorded as this observer's own gap
-	// (PROBE_ERROR, "probe abandoned").
-	perRequest := requestBound(timeouts)
+	// (PROBE_ERROR, "probe abandoned"). Under the rule of app version 12 a
+	// request may open one plaintext connection more, and its bound has the
+	// room for it.
+	perRequest, perRequestPlain := requestBound(timeouts, false), requestBound(timeouts, true)
 
 	st := status.New(*dataDir, "heartbeat", *vantage, status.BuildRevision())
 	cfg := map[string]any{}
@@ -90,35 +102,33 @@ func main() {
 	// a few of these old.
 	st.Set(status.CadenceKey, int((*interval+2*time.Minute)/time.Second))
 
+	// The chain's app version, read once per round (round) and used by every
+	// dial until the next, the retries between rounds (fresh) too: the rules
+	// of celestia-app v12's Fibre client apply from it. At or above
+	// scan.V12ClientAppVersion a host not in the canonical host:port form is
+	// not dialled (probe.Input.CanonicalHost), as that client dials none, and
+	// at or above probe.PlaintextAppVersion a check whose handshake or
+	// certificate fails asks once more in plaintext. A read that fails keeps
+	// the last value. Until one has succeeded (versionRead) the round runs
+	// under the earlier client's rules, as every round before v12, and the
+	// next round reads again: a chain still on app version 11 never sees a
+	// round fail that the validator-set read would have passed.
+	var (
+		appVersion  uint64
+		versionRead bool
+	)
+
 	// dial runs the handshakes of provs at tip and appends each measurement
 	// to reachability.jsonl; it returns how many it wrote, how many of those
 	// were reachable, and whether each provider dialled was reachable, by
 	// consensus address. With onlyUp it writes and logs only the reachable
 	// ones (the retry of endpoints that were down, in fresh). Only the read
-	// of the validator set can fail it.
-	//
-	// Each dial checks the registered hosts under the rules of the Fibre
-	// client of the app version the chain runs (probe.Input.CanonicalHost):
-	// from scan.V12ClientAppVersion, a host not in the canonical host:port
-	// form is not dialled, as celestia-app v12's client dials none. A failed
-	// read keeps the version the last one gave; until one has succeeded, hosts
-	// are checked under the earlier client's rules, as before v12, and the
-	// next round reads again.
-	var (
-		appVersion  uint64
-		versionRead bool
-	)
+	// of the validator set can fail it. Its checks run under the rules of
+	// the app version the round read.
 	dial := func(chainID string, tip int64, provs []scan.FibreProvider, onlyUp bool) (n, ok int, up map[string]bool, err error) {
 		members, err := chain.ValidatorSet(ctx, tip)
 		if err != nil {
 			return 0, 0, nil, fmt.Errorf("validator set h=%d: %w", tip, err)
-		}
-		if v, verr := chain.AppVersion(ctx); verr == nil {
-			appVersion, versionRead = v, true
-		} else if !versionRead {
-			log.Printf("app version: %v; checking hosts under the earlier client's rules until a read succeeds", verr)
-		} else {
-			log.Printf("app version: %v; checking hosts under app version %d's rules, as last read", verr, appVersion)
 		}
 		canonical := appVersion >= scan.V12ClientAppVersion
 		up = make(map[string]bool, len(provs))
@@ -130,6 +140,8 @@ func main() {
 		}
 		sort.Slice(provs, func(i, j int) bool { return provs[i].ConsAddressBech32 < provs[j].ConsAddressBech32 })
 		scheduled := time.Now().UTC().Truncate(time.Second)
+		// whether this dial runs under the rule of app version 12
+		plain := appVersion >= probe.PlaintextAppVersion
 		// Handshakes run a bounded number at a time. Done one after another,
 		// a round over eighty endpoints with a third of them timing out took
 		// longer than the interval, the ticker dropped ticks, and the "every
@@ -164,16 +176,30 @@ func main() {
 				// take uploads, on the same connection
 				AskReadiness: true,
 			}
+			bound := perRequest
+			if plain {
+				// The rule of app version 12: one plaintext connection after
+				// a handshake or a certificate that failed, the readiness
+				// question on whichever connection answered, and the version
+				// the check ran under stamped on its row. Below it the input
+				// and the row are what they were.
+				in.PlaintextFallback = true
+				in.Observer = probe.ObserverInfo{Build: status.BuildRevision(), AssignPin: assign.PinnedCelestiaAppCommit, AppVersion: appVersion}
+				bound = perRequestPlain
+			}
 			wg.Add(1)
 			sem <- struct{}{}
-			go func(in probe.Input, cons, host string) {
+			go func(in probe.Input, cons, host string, bound time.Duration) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				rctx, cancel := context.WithTimeout(ctx, perRequest)
+				rctx, cancel := context.WithTimeout(ctx, bound)
 				m := probe.Run(rctx, in, nil, timeouts)
 				cancel()
 				m.ValidatorSetHeight = tip
-				reached := m.Outcome == probe.OutcomeReachable
+				// Reached: TLS with the validator's certificate, or, from
+				// app version 12, an answer in plaintext. The row's outcome
+				// stays the TLS connection's either way.
+				reached := m.Outcome == probe.OutcomeReachable || (m.Plaintext != nil && m.Plaintext.OK)
 				mu.Lock()
 				defer mu.Unlock()
 				up[cons] = reached
@@ -196,7 +222,7 @@ func main() {
 					ok++
 				}
 				log.Printf("%s %s -> %s (%d ms)", cons[:20], host, m.Outcome, m.TotalDurationMS)
-			}(in, pr.ConsAddressBech32, pr.Host)
+			}(in, pr.ConsAddressBech32, pr.Host, bound)
 		}
 		wg.Wait()
 		return n, ok, up, nil
@@ -223,6 +249,19 @@ func main() {
 			log.Printf("status: %v", err)
 			st.Error(fmt.Sprintf("status: %v", err))
 			return false
+		}
+		// The app version the round's checks run under. A read that fails
+		// never fails the round: once one has succeeded the last value
+		// stands, and before that the round runs under the earlier client's
+		// rules, as before v12, and the next round reads again. (On a chain
+		// already at 12 or above such a round's rows lack the plaintext
+		// answer; the next round's read puts it back.)
+		if v, err := chain.AppVersion(ctx); err == nil {
+			appVersion, versionRead = v, true
+		} else if !versionRead {
+			log.Printf("app version: %v; checking hosts under the earlier client's rules until a read succeeds", err)
+		} else {
+			log.Printf("app version: %v; checking hosts under app version %d's rules, as last read", err, appVersion)
 		}
 		provs, err := chain.BondedFibreProviders(ctx)
 		if err != nil {
@@ -413,8 +452,11 @@ func openOutput(path string) (out *record.Appender, cut int64, err error) {
 // requestBound is the most one heartbeat request may take: its lookup, its
 // connect, its handshake with the identity check inside it and its readiness
 // question, each at its bound (probe.DefaultStepTimeouts' where to sets none,
-// as probe.Run takes it), and five seconds more.
-func requestBound(to probe.StepTimeouts) time.Duration {
+// as probe.Run takes it), and five seconds more. With plaintext, the rule of
+// app version 12, it has room for the one plaintext connection a failed
+// handshake or certificate is followed by: one more connect at its bound,
+// and the five seconds a client waits for the server's first frame.
+func requestBound(to probe.StepTimeouts, plaintext bool) time.Duration {
 	d := probe.DefaultStepTimeouts()
 	sum := 5 * time.Second
 	for _, s := range [][2]time.Duration{{to.DNS, d.DNS}, {to.TCP, d.TCP}, {to.TLS, d.TLS}, {to.Identity, d.Identity}, {to.Health, d.Health}} {
@@ -424,7 +466,19 @@ func requestBound(to probe.StepTimeouts) time.Duration {
 			sum += s[1]
 		}
 	}
+	if plaintext {
+		if to.TCP > 0 {
+			sum += to.TCP
+		} else {
+			sum += d.TCP
+		}
+		sum += plaintextWait
+	}
 	return sum
 }
+
+// plaintextWait is how long the plaintext connection waits for the server's
+// first frame: the Fibre client's own bound (probe's plaintextProbeTimeout).
+const plaintextWait = 5 * time.Second
 
 var _ = fmt.Sprintf

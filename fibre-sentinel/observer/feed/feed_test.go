@@ -112,6 +112,40 @@ func TestTransitions(t *testing.T) {
 	}
 }
 
+// An event carries whether the first beat of its confirming run answered in
+// plaintext, and nothing else moves: its kind, date, host and count, which
+// are all an entry's ID is built from, are those of the same series without
+// the flag.
+func TestTransitionsCarryThePlaintextOfTheFirstBeat(t *testing.T) {
+	const pattern = "UUUDDDUUUEEEUUU"
+	plain := beats(pattern)
+	// the first beat of the recovery (6) and of the expired run (9) answered
+	// in plaintext; so did the second beat of the restoring run (13), which
+	// is not the one the event is dated at
+	for _, i := range []int{6, 9, 10, 13} {
+		plain[i].Plaintext = true
+	}
+	got, base := Transitions(plain, 3), Transitions(beats(pattern), 3)
+	const want = "unreachable,recovered,identity,identity-restored"
+	if kinds(got) != want || kinds(base) != want {
+		t.Fatalf("got %q and %q, want %q", kinds(got), kinds(base), want)
+	}
+	wantPlain := []bool{false, true, true, false}
+	for i := range got {
+		if got[i].Plaintext != wantPlain[i] {
+			t.Errorf("%s: plaintext %v, want %v", got[i].Kind, got[i].Plaintext, wantPlain[i])
+		}
+		if base[i].Plaintext {
+			t.Errorf("%s: plaintext on a series without it", base[i].Kind)
+		}
+		same := got[i]
+		same.Plaintext = false
+		if same != base[i] {
+			t.Errorf("%s moved with the flag: %+v, without it %+v", got[i].Kind, got[i], base[i])
+		}
+	}
+}
+
 func TestBoundAndRender(t *testing.T) {
 	now := t0.Add(40 * 24 * time.Hour)
 	var es []Entry

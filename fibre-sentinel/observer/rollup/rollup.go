@@ -73,6 +73,12 @@ import (
 // reads it; the API uses it to mark a broken obligation provisional while
 // even its oldest fault is younger than verdict.FaultSettling (see
 // observer/api/provisional.go). Sums ignore it, so the rollup is unchanged.
+//
+// reached counts the requests that got a session with the endpoint: TLS
+// came up, or, for a blob settled from app version 12, the request's
+// plaintext connection answered (plaintext_ok, NULL on every row that opened
+// none, so a row without it counts as it did). It only splits the
+// obligations that count neither way (ObligationSums).
 
 var ObligationBuckets = `SELECT validator_address, promise_hash,
 			SUM(cls = 'FAULT')                AS faults,
@@ -81,14 +87,14 @@ var ObligationBuckets = `SELECT validator_address, promise_hash,
 			SUM(cls = 'HEALTHY' AND (schedule_label IN ` + EndLabelsSQL + ` OR julianday(scheduled_at) >=
 			    julianday(must_serve_until) - (julianday(must_serve_until) - julianday(settlement_time)) / 4.0)) AS late_healthy,
 			SUM(cls NOT IN ('NOT_PROBED','PROBE_ERROR'))                AS attempted,
-			SUM(cls NOT IN ('NOT_PROBED','PROBE_ERROR') AND tls_ok = 1) AS reached,
+			SUM(cls NOT IN ('NOT_PROBED','PROBE_ERROR') AND (tls_ok = 1 OR COALESCE(plaintext_ok,0) = 1)) AS reached,
 			COALESCE(MAX(CASE WHEN rn = 1 THEN cls END), '')            AS last_cls,
 			MAX(must_serve_until > ?)                                   AS pending,
 			MIN(CASE WHEN cls = 'FAULT' THEN started_at END)            AS first_fault
 		FROM (
 			SELECT pr.validator_address, pr.promise_hash,
 			       ` + CountedClass("pr") + ` AS cls,
-			       pr.tls_ok, pr.must_serve_until, pr.started_at,
+			       pr.tls_ok, pr.plaintext_ok, pr.must_serve_until, pr.started_at,
 			       pr.scheduled_at, pr.schedule_label, pb.settlement_time,
 			       ROW_NUMBER() OVER (PARTITION BY pr.validator_address, pr.promise_hash
 			                          ORDER BY (pr.classification IN ('NOT_PROBED','PROBE_ERROR')), pr.scheduled_at DESC, pr.started_at DESC) AS rn
@@ -307,6 +313,31 @@ func BeatRetried(alias, end string) string {
 			  AND rt.started_at <= ` + BeatRetryBound(p+"started_at", end) + `
 			  AND +rt.vantage = ` + p + `vantage AND +rt.validator_host = ` + p + `validator_host
 			  AND +rt.outcome <> 'PROBE_ERROR' AND rt.tcp_ok = 1 AND rt.tls_ok = 1 AND rt.identity_ok = 1)`
+}
+
+// BeatAnswered is BeatRetried for the answered count: the same retry, from
+// the same vantage to the same host within the same bound, forgives a failed
+// heartbeat when it was answered, which is a TLS check with a certificate the
+// validator's consensus key endorsed or, from app version 12, a check whose
+// plaintext connection answered (reachability.plaintext_ok). The heartbeat
+// writes such a retry as reaching the endpoint (cmd/observer-heartbeat), and
+// the retry row itself counts as answered, so the failed check it follows
+// counts the same way. The TLS and certificate counts keep BeatRetried: a
+// plaintext answer says nothing about the certificate. Rows without
+// plaintext_ok (every row below app version 12, and every row written before
+// the column) read as BeatRetried does.
+func BeatAnswered(alias, end string) string {
+	if alias == "" {
+		panic("rollup.BeatAnswered needs the row's alias")
+	}
+	p := alias + "."
+	return `EXISTS (SELECT 1 FROM reachability rt
+			WHERE rt.validator_address = ` + p + `validator_address
+			  AND rt.started_at > ` + p + `started_at
+			  AND rt.started_at <= ` + BeatRetryBound(p+"started_at", end) + `
+			  AND +rt.vantage = ` + p + `vantage AND +rt.validator_host = ` + p + `validator_host
+			  AND +rt.outcome <> 'PROBE_ERROR' AND rt.tcp_ok = 1
+			  AND ((rt.tls_ok = 1 AND rt.identity_ok = 1) OR COALESCE(rt.plaintext_ok, 0) = 1))`
 }
 
 // BeatRetryBound is the last start a row that forgives a heartbeat started
@@ -818,6 +849,15 @@ func rollDay(ctx context.Context, db *sql.DB, d, now time.Time, vantage string) 
 	if vantage != "" {
 		vq, vargs = " AND +q.vantage = ?3", append(vargs, vantage)
 	}
+	// beats_up and identity_up stay the TLS and certificate counts they
+	// were: probe_daily has no column for a check that was answered in
+	// plaintext (reachability.plaintext_ok, app version 12), which the API's
+	// reachability_window counts as answered (api.valBeatsSQL, with
+	// BeatAnswered for a retry answered that way). The rolled tables are
+	// read only for days below meta raw_from, which no build sets since the
+	// rows are kept for good, so nothing published reads these two for a
+	// day that has such a check. A prune brought back needs that column
+	// first.
 	retried := BeatRetried("q", "?2")
 	rows, err = tx.QueryContext(ctx, `SELECT q.validator_address, COUNT(*),
 			COALESCE(SUM(CASE WHEN q.tcp_ok = 1 AND q.tls_ok = 1 THEN 1 WHEN `+retried+` THEN 1 ELSE 0 END), 0),

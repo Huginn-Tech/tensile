@@ -58,8 +58,9 @@ const (
 	// exceeded" — the storage limiter refused it (server_upload.go). The
 	// protocol's intended back-pressure; never a fault.
 	ReasonBudgetExceeded Reason = "budget_exceeded"
-	// ReasonResourceExhausted: any other ResourceExhausted (a per-peer rate
-	// limit, a gRPC message bound).
+	// ReasonResourceExhausted: any other ResourceExhausted (the server
+	// refused the upload at its own limit: its request-memory budget or its
+	// limit per source address, from celestia-app v12; a gRPC message bound).
 	ReasonResourceExhausted Reason = "resource_exhausted"
 	// ReasonRejected: InvalidArgument — the server did not accept the
 	// promise, the assignment or the shard. Most often the server's chain

@@ -568,6 +568,7 @@ func (p *Prober) attempt(ctx context.Context, j *retryJob) (Measurement, bool) {
 		j.target, j.resolved = t, true
 	}
 	j.target = p.currentHost(ctx, j.pub, j.target)
+	j.pub = p.settled(ctx, j.pub)
 
 	pp := j.pub.Assignment.ProtocolParams
 	coder, err := p.coderFor(pp.OriginalRows, pp.TotalRows)
@@ -625,17 +626,25 @@ func (j *retryJob) stamp(m Measurement) Measurement {
 // gap) before its identity was verified, so before any blob could be asked
 // for (DownloadShard rides the verified session): no such host, no host, a
 // connect refused, timed out or unroutable, a handshake that failed or did
-// not finish in time, a certificate not endorsed or out of its window.
+// not finish in time, a certificate not endorsed or out of its window. A row
+// whose plaintext connection answered (a blob settled from app version 12)
+// is never shareable: a blob was asked for on that connection, so its answer
+// is about that blob. One whose plaintext connection did not answer is, and
+// only to attempts read under the same rule (sharers).
 func shareable(m Measurement) bool {
-	return !m.Identity.OK && !m.fullServed() && !m.fullGap()
+	return !m.Identity.OK && !m.plaintextAnswered() && !m.fullServed() && !m.fullGap()
 }
 
 // sharers takes from j's validator's lane every attempt that m, the answer
 // of j's request, also answers: due when the request started and still
 // able to start then, its validator resolved, at the same host (and, for a
 // certificate, under the same consensus key), under the same client's rules
-// for the host (canonicalHost: a blob read under v12's would not have dialled
-// a host the earlier client did, and the other way round).
+// for the host (canonicalHost, which also decides the plaintext connection):
+// a blob read under v12's would not have dialled a host the earlier client
+// did, and would have opened a plaintext connection where one settled below
+// scan.V12ClientAppVersion does not, so neither's answer is the other's.
+// j's blob carries its settlement version already (attempt); o's is filled
+// in here the same way (Prober.settled).
 func (p *Prober) sharers(ctx context.Context, j *retryJob, m Measurement) []*retryJob {
 	v := j.target.AddressHex
 	var take []*retryJob
@@ -643,6 +652,7 @@ func (p *Prober) sharers(ctx context.Context, j *retryJob, m Measurement) []*ret
 		if !o.resolved || o.due.After(m.StartedAt) || !m.StartedAt.Before(o.cutoff) {
 			continue
 		}
+		o.pub = p.settled(ctx, o.pub)
 		if canonicalHost(o.pub) != canonicalHost(j.pub) {
 			continue
 		}
@@ -668,6 +678,13 @@ func (p *Prober) sharedRow(o *retryJob, m Measurement) Measurement {
 	s := newMeasurement(in, m.StartedAt)
 	s.FinishedAt, s.TotalDurationMS = m.FinishedAt, m.TotalDurationMS
 	s.DNS, s.TCP, s.TLS, s.Identity = m.DNS, m.TCP, m.TLS, m.Identity
+	if m.Plaintext != nil {
+		// The plaintext connection that did not answer is the endpoint's
+		// too (an answered one is never shared: shareable), and the reason
+		// of this row is chosen from it.
+		pt := *m.Plaintext
+		s.Plaintext = &pt
+	}
 	if d := m.Download; d.Attempted {
 		// The call that never got its session: no rows, and o's own count.
 		s.Download = DownloadResult{Attempted: true, DurationMS: d.DurationMS, RowsExpected: o.target.RowCount,

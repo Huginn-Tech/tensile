@@ -164,6 +164,7 @@ type validatorOut struct {
 	EndpointState    string             `json:"endpoint_state,omitempty"`
 	IdentityStatus   string             `json:"identity_status"`
 	IdentityReason   string             `json:"identity_reason,omitempty"`
+	Plaintext        *bool              `json:"plaintext,omitempty"`
 	ConfirmedFrom    string             `json:"confirmed_from,omitempty"`
 	AlsoFailedFrom   string             `json:"also_failed_from,omitempty"`
 	Readiness        string             `json:"readiness,omitempty"`
@@ -259,6 +260,7 @@ func listOf(v validatorRow) validatorOut {
 		Host: v.Host, LastHost: v.LastHost, EndpointClosedAt: v.EndpointClosedAt, VotingPower: v.VotingPower, LastSeenAt: v.LastSeenAt,
 		LastServedAt: v.LastServedAt,
 		Reachable:    v.Reachable, EndpointState: v.EndpointState, IdentityStatus: v.IdentityStatus, IdentityReason: v.IdentityReason,
+		Plaintext:     v.Plaintext,
 		ConfirmedFrom: v.ConfirmedFrom, AlsoFailedFrom: v.AlsoFailedFrom, LastReachableAt: v.LastReachableAt,
 		Obligations: v.Obligations,
 		Signing: signingOut{Assigned: v.Signing.Assigned, Signed: v.Signing.Signed, Unknown: v.Signing.Unknown,

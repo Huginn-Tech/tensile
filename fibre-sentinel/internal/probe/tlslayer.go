@@ -30,6 +30,13 @@ type handshake struct {
 	in      Input
 	to      StepTimeouts
 	started time.Time
+	// tlsDeadline, when set, is the latest the handshake may end, whatever
+	// to.TLS leaves: under the v12 client's rules it is the request's end
+	// less the plaintext connection's wait (Run), so a handshake that stalls
+	// leaves that connection its time. Zero bounds the handshake by to.TLS
+	// alone, as every request before those rules and every endpoint check,
+	// and so does one the handshake starts after (run).
+	tlsDeadline time.Time
 
 	mu  sync.Mutex
 	tls TLSResult
@@ -73,7 +80,17 @@ func (h *handshake) run(ctx context.Context, conn net.Conn) (*tls.Conn, error) {
 	h.mu.Unlock()
 
 	tc := tls.Client(conn, h.config())
-	hctx, cancel := context.WithTimeout(ctx, h.to.TLS)
+	now := time.Now()
+	end := now.Add(h.to.TLS)
+	// The cut applies only while it is ahead. When the lookup and the
+	// connect ran past it, the handshake has what the request has left, as
+	// in a request too short to hold both (Run): ended at a cut already
+	// behind it, it was never made, and a TLS-only server behind a slow
+	// connect read as a handshake that failed.
+	if !h.tlsDeadline.IsZero() && h.tlsDeadline.After(now) && h.tlsDeadline.Before(end) {
+		end = h.tlsDeadline
+	}
+	hctx, cancel := context.WithDeadline(ctx, end)
 	err := tc.HandshakeContext(hctx)
 	cancel()
 

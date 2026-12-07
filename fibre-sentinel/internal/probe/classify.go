@@ -80,7 +80,11 @@ const (
 	OutcomeRPCError   Outcome = "RPC_ERROR"   // some other gRPC error
 	OutcomeProbeError Outcome = "PROBE_ERROR" // the probe itself failed (bug / config), not the target
 	OutcomeMissed     Outcome = "MISSED"      // scheduled point elapsed before the prober could run it
-	OutcomeReachable  Outcome = "REACHABLE"   // DNS/TCP/TLS/identity all fine; download deliberately skipped (heartbeat or policy backoff)
+	// OutcomeReachable keeps this meaning from app version 12 too: a
+	// heartbeat whose handshake or certificate failed and whose plaintext
+	// connection answered keeps the TLS connection's outcome, with the
+	// plaintext answer beside it (Measurement.Plaintext).
+	OutcomeReachable Outcome = "REACHABLE" // DNS/TCP/TLS/identity all fine; download deliberately skipped (heartbeat or policy backoff)
 )
 
 // AllOutcomes is every outcome the prober can record. The taxonomy test walks
@@ -156,17 +160,24 @@ const (
 	// consensus key, but the signed validity window has lapsed or has not
 	// started. That is endpoint hygiene, not impersonation and not a
 	// retention failure, so it is reported on its own rather than folded into
-	// the serve rate.
+	// the serve rate. A row of a blob settled from app version 12 has it
+	// only when the endpoint did not answer in plaintext either: one that
+	// answered has the outcome of the plaintext connection.
 	ClassIdentityExpired Classification = "IDENTITY_EXPIRED"
 	// ClassIdentityMismatch: the TLS certificate is not endorsed by this
-	// validator's consensus key at all. No client will download from the
-	// endpoint, so it is as unusable as one that does not answer — and like
-	// UNREACHABLE it is a statement about the endpoint, not about a shard.
+	// validator's consensus key at all. A client that connects over TLS
+	// (every client before celestia-app v12) will not download from the
+	// endpoint, so to it the endpoint is as unusable as one that does not
+	// answer — and like UNREACHABLE it is a statement about the endpoint, not
+	// about a shard.
 	// It is judged before attestation (a certificate is a property of the
 	// endpoint) and held out of the serve rate: the rate speaks about shards
 	// the chain proves were stored, and a wrong certificate proves nothing
 	// about any shard. It is surfaced as the endpoint's status and in the
-	// endorsement rate instead.
+	// endorsement rate instead. A v12 Fibre client connects in plaintext by
+	// default and never sees the certificate, so a row of a blob settled
+	// from app version 12 has this class only when the endpoint did not
+	// answer in plaintext either, and its reason says so.
 	ClassIdentityMismatch Classification = "IDENTITY_MISMATCH"
 	// ClassServerError: the endpoint was reached, proved its identity and
 	// answered the RPC with an application error (gRPC Internal, Unknown,
@@ -395,6 +406,14 @@ type Evidence struct {
 	// may then be computed wrongly, so nothing that depends on assignment
 	// is judged; the row is an observer gap, never a verdict.
 	PinStale bool
+	// PlaintextTried and PlaintextOK are the row's own plaintext field
+	// (Measurement.Plaintext): the request opened its one plaintext
+	// connection after the TLS handshake or the certificate failed, and the
+	// endpoint answered on it. Both false on every row before
+	// PlaintextAppVersion. They choose between wordings of a reason and
+	// never the class.
+	PlaintextTried bool
+	PlaintextOK    bool
 }
 
 // Classify applies the taxonomy.
@@ -419,11 +438,26 @@ func Classify(in Evidence) (Classification, string) {
 
 	// Identity is a property of the endpoint, not of one shard, so it is
 	// judged before anything that depends on holding this blob.
+	// The class is the certificate's whatever the plaintext connection did;
+	// the reason says what that connection did when one was opened (from
+	// app version 12). An endpoint that answered in plaintext keeps this
+	// outcome only on a row that asked for no blob (the endpoint check): a
+	// reading's row then has the outcome of the plaintext connection.
 	if o == OutcomeIdentityFail {
-		if in.IdentityStale {
-			return ClassIdentityExpired, "certificate is endorsed by the right consensus key but its signed validity window has lapsed"
+		expired := "certificate is endorsed by the right consensus key but its signed validity window has lapsed"
+		mismatch := "TLS certificate is not endorsed by this validator's consensus key; a client that connects over TLS refuses this endpoint"
+		switch {
+		case in.PlaintextOK:
+			expired += "; the endpoint answered in plaintext"
+			mismatch = "TLS certificate is not endorsed by this validator's consensus key; the endpoint answered in plaintext"
+		case in.PlaintextTried:
+			expired += ", and the endpoint did not answer in plaintext"
+			mismatch = "TLS certificate is not endorsed by this validator's consensus key, and the endpoint did not answer in plaintext"
 		}
-		return ClassIdentityMismatch, "TLS certificate is not endorsed by this validator's consensus key; no client can download from this endpoint"
+		if in.IdentityStale {
+			return ClassIdentityExpired, expired
+		}
+		return ClassIdentityMismatch, mismatch
 	}
 
 	// No registered host is a registry state, not a refusal. Judged before
@@ -509,6 +543,14 @@ func Classify(in Evidence) (Classification, string) {
 		return ClassProbeError, "returned genuine rows of this blob that no promise this observer has scanned assigns; the store serves the first shard by promise-hash order, so a promise settling after this probe may own them: verdict deferred until the scanner passes probe time + payment_promise_timeout (probe_amendments), permanent when a scan gap covers the interval"
 	}
 
+	// How the endpoint was reached, for the reasons that say so: over TLS
+	// with its identity verified, or, on a row whose plaintext connection
+	// answered (from app version 12), in plaintext.
+	reached := "endpoint reached and identity verified; "
+	if in.PlaintextOK {
+		reached = "endpoint reached in plaintext; "
+	}
+
 	// assigned and attested validator.
 	switch in.Phase {
 	case PhaseInWindow:
@@ -526,11 +568,11 @@ func Classify(in Evidence) (Classification, string) {
 		case o == OutcomeWrongRows || o == OutcomePartial:
 			return ClassFault, "returned rows that verify against neither the commitment nor this promise's assignment"
 		case o == OutcomeServerError:
-			return ClassServerError, "endpoint reached and identity verified; the server answered with an application error instead of the shard, which from one probe is not distinguishable from a transient fault"
+			return ClassServerError, reached + "the server answered with an application error instead of the shard, which from one probe is not distinguishable from a transient fault"
 		case o == OutcomeMalformedShard:
-			return ClassServerError, "endpoint reached and identity verified; the server answered with something that is no shard of this blob (empty, unparseable, or over the receive bound of the largest shard of this blob any validator can hold, a tenth to spare and a mebibyte at least)"
+			return ClassServerError, reached + "the server answered with something that is no shard of this blob (empty, unparseable, or over the receive bound of the largest shard of this blob any validator can hold, a tenth to spare and a mebibyte at least)"
 		case o == OutcomeThrottled:
-			return ClassThrottled, "endpoint reached and identity verified; the server refused the download at its own limit (ResourceExhausted), which says nothing about the shard"
+			return ClassThrottled, reached + "the server refused the download at its own limit (ResourceExhausted), which says nothing about the shard"
 		case o.reachFailure():
 			return ClassUnreachable, "could not complete a conversation with the endpoint while it was under obligation; from one vantage this is not distinguishable from a problem on the observer's own path"
 		default:

@@ -39,7 +39,7 @@ var schemaSQL string
 // an upgraded one — baseline, then every migration — so the two end up
 // identical in shape and the migration code is exercised by every test run
 // rather than only on upgrade day.
-const SchemaVersion = 31
+const SchemaVersion = 32
 
 // migration is one numbered step above the baseline. The statements run in a
 // single transaction: SQLite supports transactional DDL, so a failed step
@@ -817,6 +817,11 @@ var migrations = []migration{
 	// the transaction page seeks by, read only by it, the blob page and the
 	// endpoint history.
 	txCostsMigration,
+	// plaintext.go (plaintextMigration): whether the one plaintext
+	// connection of app version 12 answered, on probes and reachability;
+	// NULL on every row that did not open one, which is every row stored
+	// before it.
+	plaintextMigration,
 }
 
 // Store wraps one SQLite database.
@@ -1650,6 +1655,10 @@ func (s *Store) InsertProbe(m probe.Measurement, raw []byte) (inserted bool, err
 	if err := keepEntries(tx, t.Pending()); err != nil {
 		return false, err
 	}
+	// plaintext_ok is named only on a row whose plaintext connection was
+	// opened (plaintext.go): every other row is inserted with the statement
+	// as it was, the column left NULL.
+	ptCol, ptMark, ptArgs := plaintextInsert(m)
 	res, err := tx.Exec(`INSERT INTO probes
 		(dedupe_key, vantage, promise_hash, commitment, blob_version, must_serve_until, validator_set_height,
 		 validator_address, validator_host, assigned, assigned_row_count, schedule_label, scheduled_at, started_at,
@@ -1659,7 +1668,7 @@ func (s *Store) InsertProbe(m probe.Measurement, raw []byte) (inserted bool, err
 		 attested, bytes_returned, row_indices, rows_sha256, rpc_code, shadowed_by, observer_build, app_version,
 		 sampling_p, sampling_binding, sampling_commitment, retry_first_outcome, clock_offset_ms, shadow_gap,
 		 host_at_settlement, settlement_host_outcome, settlement_host_served, rows_subset_of_assignment, next_attempt_due,
-		 retention_unverified)
+		 retention_unverified`+ptCol+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		-- Born withheld when this row must be: see ProbeHeldAtInsert for
@@ -1667,25 +1676,25 @@ func (s *Store) InsertProbe(m probe.Measurement, raw []byte) (inserted bool, err
 		-- than in the pass that follows is what makes the withholding a
 		-- property of the row instead of a race the collector usually
 		-- wins.
-		`+ProbeHeldAtInsert+`)
+		`+ProbeHeldAtInsert+ptMark+`)
 		ON CONFLICT(dedupe_key) DO NOTHING`,
-		m.DedupeKey(), m.Vantage, m.PromiseHash, m.Commitment, m.BlobVersion, ts(m.MustServeUntil), m.ValidatorSetHeight,
-		m.ValidatorAddress, m.ValidatorHost, b2i(m.Assigned), m.AssignedRowCount, m.ScheduleLabel, ts(m.ScheduledAt),
-		ts(m.StartedAt), ts(m.FinishedAt), m.LatenessMS,
-		b2i(m.DNS.OK), m.DNS.DurationMS, b2i(m.TCP.OK), m.TCP.DurationMS, b2i(m.TLS.OK), m.TLS.DurationMS,
-		m.TLS.Version, m.TLS.PeerCertSHA256, b2i(m.Identity.OK), m.Identity.Reason,
-		b2i(m.Download.OK), m.Download.DurationMS, m.Download.RowsReturned, m.Download.RowsExpected,
-		b2i(m.Download.CommitmentVerified), b2i(m.Download.AssignmentVerified),
-		string(m.Phase), string(m.Outcome), string(m.Classification), m.ClassificationReason, m.RawError,
-		m.TotalDurationMS, body,
-		probeAttested(m), probeBytes(m),
-		rowIdx, nullIfEmpty(m.Download.RowsSHA256), nullIfEmpty(m.Download.RPCCode),
-		nullIfEmpty(m.Download.ShadowedBy), nullIfEmpty(observerBuild(m)), observerAppVersion(m),
-		samplingP(m), samplingField(m, func(d *probe.SamplingDecision) string { return d.Binding }),
-		samplingField(m, func(d *probe.SamplingDecision) string { return d.DayCommitment }), retryFirstOutcome(m), m.ClockOffsetMS,
-		nullIfEmpty(m.Download.ShadowGap), nullIfEmpty(m.HostAtSettlement), settlementOutcome(m), settlementServed(m),
-		b2i(m.Download.RowsSubsetOfAssignment), nextAttemptDue(m),
-		ts(m.MustServeUntil), m.PromiseHash)
+		append([]any{m.DedupeKey(), m.Vantage, m.PromiseHash, m.Commitment, m.BlobVersion, ts(m.MustServeUntil), m.ValidatorSetHeight,
+			m.ValidatorAddress, m.ValidatorHost, b2i(m.Assigned), m.AssignedRowCount, m.ScheduleLabel, ts(m.ScheduledAt),
+			ts(m.StartedAt), ts(m.FinishedAt), m.LatenessMS,
+			b2i(m.DNS.OK), m.DNS.DurationMS, b2i(m.TCP.OK), m.TCP.DurationMS, b2i(m.TLS.OK), m.TLS.DurationMS,
+			m.TLS.Version, m.TLS.PeerCertSHA256, b2i(m.Identity.OK), m.Identity.Reason,
+			b2i(m.Download.OK), m.Download.DurationMS, m.Download.RowsReturned, m.Download.RowsExpected,
+			b2i(m.Download.CommitmentVerified), b2i(m.Download.AssignmentVerified),
+			string(m.Phase), string(m.Outcome), string(m.Classification), m.ClassificationReason, m.RawError,
+			m.TotalDurationMS, body,
+			probeAttested(m), probeBytes(m),
+			rowIdx, nullIfEmpty(m.Download.RowsSHA256), nullIfEmpty(m.Download.RPCCode),
+			nullIfEmpty(m.Download.ShadowedBy), nullIfEmpty(observerBuild(m)), observerAppVersion(m),
+			samplingP(m), samplingField(m, func(d *probe.SamplingDecision) string { return d.Binding }),
+			samplingField(m, func(d *probe.SamplingDecision) string { return d.DayCommitment }), retryFirstOutcome(m), m.ClockOffsetMS,
+			nullIfEmpty(m.Download.ShadowGap), nullIfEmpty(m.HostAtSettlement), settlementOutcome(m), settlementServed(m),
+			b2i(m.Download.RowsSubsetOfAssignment), nextAttemptDue(m),
+			ts(m.MustServeUntil), m.PromiseHash}, ptArgs...)...)
 	if err != nil {
 		return false, fmt.Errorf("probe %s: %w", m.DedupeKey(), err)
 	}
@@ -2353,15 +2362,18 @@ func (s *Store) InsertReachability(m probe.Measurement, raw []byte) (inserted bo
 	if err := keepEntries(tx, t.Pending()); err != nil {
 		return false, err
 	}
+	// plaintext_ok as on a reading's row (InsertProbe): named only when the
+	// check opened its plaintext connection.
+	ptCol, ptMark, ptArgs := plaintextInsert(m)
 	res, err := tx.Exec(`INSERT INTO reachability
 		(dedupe_key, vantage, validator_address, validator_host, height, scheduled_at, started_at,
 		 dns_ok, tcp_ok, tcp_ms, tls_ok, tls_ms, peer_cert_sha256, identity_ok, identity_reason,
-		 outcome, raw_error, total_duration_ms, raw_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 outcome, raw_error, total_duration_ms, raw_json`+ptCol+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`+ptMark+`)
 		ON CONFLICT(dedupe_key) DO NOTHING`,
-		key, m.Vantage, m.ValidatorAddress, m.ValidatorHost, m.ValidatorSetHeight, ts(m.ScheduledAt), ts(m.StartedAt),
-		b2i(m.DNS.OK), b2i(m.TCP.OK), m.TCP.DurationMS, b2i(m.TLS.OK), m.TLS.DurationMS, m.TLS.PeerCertSHA256,
-		b2i(m.Identity.OK), m.Identity.Reason, string(m.Outcome), m.RawError, m.TotalDurationMS, body)
+		append([]any{key, m.Vantage, m.ValidatorAddress, m.ValidatorHost, m.ValidatorSetHeight, ts(m.ScheduledAt), ts(m.StartedAt),
+			b2i(m.DNS.OK), b2i(m.TCP.OK), m.TCP.DurationMS, b2i(m.TLS.OK), m.TLS.DurationMS, m.TLS.PeerCertSHA256,
+			b2i(m.Identity.OK), m.Identity.Reason, string(m.Outcome), m.RawError, m.TotalDurationMS, body}, ptArgs...)...)
 	if err != nil {
 		return false, fmt.Errorf("reachability %s: %w", key, err)
 	}

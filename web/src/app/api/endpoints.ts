@@ -608,7 +608,7 @@ const EX_PUBKEY = `{
 }`;
 
 const EX_META = `{
-  "methodology_version": "2026-12-02",
+  "methodology_version": "2026-12-05",
   "chain_id": "mocha-5",
   "vantages": [
     {"name": "de-1", "newest_at": "2026-10-08T11:38:34.687949213Z", "primary": false},
@@ -702,6 +702,9 @@ export const GROUPS: Group[] = [
         path: "/v1/validators",
         summary: "Every validator on record, with service, endorsements and hosting.",
         desc: "A validator that is not bonded and has no open endpoint is listed only for a period that holds something of it; `/v1/validators/{addr}` answers for it in any period. The site's validator list shows the rows with `jailed` false and `bond_status` BOND_STATUS_BONDED; its search and its filter for validators out of the bonded set show the others.",
+        notes: [
+          { title: "Plaintext", text: "`plaintext` is whether the endpoint answered in plaintext at its newest check. Present only when the check tried it: from app version 12, after a failed TLS handshake or certificate, the way a v12 Fibre client connects." },
+        ],
         params: [windowParam, asOf],
         example: EX_VALIDATORS,
       },
@@ -710,6 +713,9 @@ export const GROUPS: Group[] = [
         path: "/v1/validators/{addr}",
         summary: "One validator's service, endorsements, load and newest readings.",
         desc: "`windows` repeats the service counts for 24h, 7d, 30d and all. `recent_probes` holds the newest 50 requests, not-probed ones left out, each with its blob's `settled_at` and `settlement_tx_hash`; `attempt` 1 or 2 is a request made again after an answer that did not serve. `endpoint_history` lists its Fibre endpoint registrations on chain, newest first, the newest 50 at most (`endpoint_history_truncated` when more were left out), then the endpoint it had when Tensile's record began; it is absent with `as_of` and for a validator with none. A row's `outcome` is registered, changed (from `previous_host`), same, failed (signed by its operator address, it changed nothing: `attempted` change or registration, and `reason`), before_record (the endpoint the record began with) or after_gap (registered while Tensile's record had a gap; `first` when it had none before); `tx_hash` is the transaction's, when Tensile recorded it.",
+        notes: [
+          { title: "Plaintext", text: "`plaintext` is whether the endpoint answered in plaintext at its newest check, and `last_endpoint_check.plaintext_ok` whether it answered at that check. Each is present only when the check tried it: from app version 12, after a failed TLS handshake or certificate." },
+        ],
         params: [validatorAddr, windowParam, asOf],
         errors: "404 when no validator is on record at the address.",
         example: EX_VALIDATOR,
@@ -718,6 +724,9 @@ export const GROUPS: Group[] = [
         id: "validator-status",
         path: "/v1/validators/{addr}/status",
         summary: "One validator's endpoint state, service, endorsements and last check.",
+        notes: [
+          { title: "Plaintext", text: "`plaintext` is whether the endpoint answered in plaintext at its newest check, and `last_endpoint_check.plaintext_ok` whether it answered at that check. Each is present only when the check tried it: from app version 12, after a failed TLS handshake or certificate." },
+        ],
         params: [validatorAddr, windowParam],
         errors: "400 when `as_of` is given; 404 when no validator is on record at the address.",
         example: EX_STATUS,
@@ -737,6 +746,9 @@ export const GROUPS: Group[] = [
         path: "/v1/probes",
         summary: "Tensile's readings, newest first, by validator, blob, class or time.",
         desc: "One row per request; `attempt` 1 or 2 asks again after an answer that did not serve (owed while that answer carries `next_attempt_due`, `NOT_PROBED` when it could not start in time), and its `raw_error` names another request whose answer it repeats when the endpoint failed before any blob was asked for. `service` says what a request counts as; the last answer carries it.",
+        notes: [
+          { title: "Plaintext", text: "`plaintext` is whether this request's plaintext connection answered. Present only when it was tried: for a blob settled from app version 12, after a failed TLS handshake or certificate." },
+        ],
         params: [
           { name: "validator", in: "query", type: "string", desc: "A validator's operator address (celestiavaloper1…), or its consensus or account address.", example: HUGINN },
           { name: "blob", in: "query", type: "string", desc: "A promise hash, 64 hex characters." },
@@ -876,7 +888,7 @@ export const GROUPS: Group[] = [
         id: "network",
         path: "/v1/network",
         summary: "Network service rate, availability and endpoint reachability.",
-        desc: "`reachability` is the registered endpoints that answered their latest check, now; `reachability_window` is every endpoint check in the selected period that answered with the validator's own certificate, a failed check counting as answered when the same location reached the endpoint again within a minute, on the same UTC day. `exclude` recomputes the figures without the named validators (availability still counts every validator), and `provisional_faults`, when present, counts the `broken` obligations that rest only on not-served readings under 30 minutes old, which can still be withdrawn.",
+        desc: "`reachability` is the registered endpoints that answered their latest check, now; `reachability_window` is every endpoint check in the selected period that answered with the validator's own certificate or, from app version 12, in plaintext, a failed check counting as answered when the same location reached the endpoint again within a minute, on the same UTC day. `exclude` recomputes the figures without the named validators (availability still counts every validator), and `provisional_faults`, when present, counts the `broken` obligations that rest only on not-served readings under 30 minutes old, which can still be withdrawn.",
         params: [
           windowParam, asOf,
           { name: "exclude", in: "query", type: "string", desc: "Up to 8 validators in any address form, comma-separated or repeated." },

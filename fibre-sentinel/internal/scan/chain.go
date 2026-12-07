@@ -184,6 +184,12 @@ func (c *Chain) headerTime(parent context.Context, height int64) (time.Time, err
 	return res.Header.Time, nil
 }
 
+// HeaderAppVersion is the app version block height was executed under, from
+// its header alone.
+func (c *Chain) HeaderAppVersion(parent context.Context, height int64) (uint64, error) {
+	return c.headerAppVersion(parent, height)
+}
+
 // headerAppVersion is the app version block height was executed under.
 func (c *Chain) headerAppVersion(parent context.Context, height int64) (uint64, error) {
 	ctx, cancel := c.ctx(parent)

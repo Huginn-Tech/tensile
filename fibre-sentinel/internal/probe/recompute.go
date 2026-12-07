@@ -54,6 +54,10 @@ func (m Measurement) RecomputeWith(pruneTolerance time.Duration, mustServeUntil 
 		// UNMATCHED_GENUINE with the wrong reason. Same source as Run's.
 		RowsSubsetOfOwn: m.Download.RowsSubsetOfAssignment,
 		PinStale:        m.Observer != nil && m.Observer.PinStale,
+		// The row's own plaintext field chooses the wording of its reason,
+		// as it did when the row was written (classifyRow): no chain input.
+		PlaintextTried: m.Plaintext != nil && m.Plaintext.Attempted,
+		PlaintextOK:    m.plaintextAnswered(),
 	})
 	return out
 }

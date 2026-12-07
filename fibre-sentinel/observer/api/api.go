@@ -1269,16 +1269,21 @@ type networkResponse struct {
 	ExcludeNote         string   `json:"exclude_note,omitempty"`
 	RegisteredEndpoints int64    `json:"registered_endpoints"`
 	ValidatorsProbed    int64    `json:"validators_probed"`
-	Reachability        Rate     `json:"reachability"` // endpoints whose latest heartbeat or probe reached TLS
+	Reachability        Rate     `json:"reachability"` // endpoints whose latest heartbeat or probe reached TLS or, from app version 12, was answered in plaintext
 	// ReachabilityWindow is every reachability heartbeat in the window that
 	// completed TLS with a certificate the validator's consensus key
-	// endorsed, over every heartbeat sent: one a publisher rejects is no more
-	// use to it than no answer. One that fell short counts as reached when
-	// this observer reached the same endpoint so again within a minute, on
-	// the same UTC day (rollup.BeatRetried): the heartbeat tries a down
-	// endpoint again every half minute and that try stands in for the
-	// endpoint's next row, so a passing failure on this observer's path is
-	// not counted against it. Reachability above is a census
+	// endorsed, over every heartbeat sent: one a client that connects over
+	// TLS rejects is no more use to it than no answer. A v12 Fibre client
+	// connects in plaintext by default and never sees the certificate, so
+	// from app version 12 a heartbeat whose handshake or certificate failed
+	// and that was answered in plaintext counts as reached too. One that
+	// fell short counts as reached when this observer reached the same
+	// endpoint so again within a minute, on the same UTC day
+	// (rollup.BeatRetried, rollup.BeatAnswered for a retry answered in
+	// plaintext): the heartbeat tries a down endpoint again every half
+	// minute and that try stands in for the endpoint's next row, so a
+	// passing failure on this observer's path is not counted against it.
+	// Reachability above is a census
 	// of the endpoints right now; this is how the whole window went, which is
 	// the difference between "two are down" and "two have been down all week".
 	// Heartbeats are pooled, so a validator that registered mid-window
@@ -1416,7 +1421,9 @@ type attestationStats struct {
 //	               commitment, at the reading or when asked again
 //	broken         none of its answers served and none was this observer's
 //	               gap: no such shard, rows that do not verify or fewer of
-//	               its own than it holds, a wrong certificate, no registered
+//	               its own than it holds, a wrong certificate (for a blob
+//	               settled from app version 12, only when the endpoint did
+//	               not answer in plaintext either), no registered
 //	               host, an endpoint that could not be reached, a timeout, a
 //	               refusal at the server's own limit or a server error,
 //	               every time it was asked (Not served on the site)
@@ -1855,7 +1862,7 @@ func (s *Server) previousWindow(ctx context.Context, win Window, ex excludeSet) 
 	// Reachability and the median service time are over every validator
 	// here, whatever ex says: the shipped statements take no exclusion.
 	// The heartbeats are counted as the window's are, retry included
-	// (rollup.BeatRetried), with one edge: a retry is looked for only up to
+	// (rollup.BeatRetried, rollup.BeatAnswered), with one edge: a retry is looked for only up to
 	// the span's end, prev.end here, so a check failed in the last minute
 	// before it whose retry came after it stays unreached in this figure,
 	// though a longer window holding both rows counts it as reached. That is
@@ -1868,7 +1875,7 @@ func (s *Server) previousWindow(ctx context.Context, win Window, ex excludeSet) 
 			return nil, err
 		}
 		n := netRowsOf(rw, excludeSet{}, lat)
-		p.Reachability = rate(n.identUp, n.beats)
+		p.Reachability = rate(n.answered, n.beats)
 		p.LatencyP50, _ = n.lat.percentiles()
 		return p, nil
 	}
@@ -2060,11 +2067,12 @@ func (s *Server) computeNetwork(ctx context.Context, win Window, ex excludeSet, 
 	// otherwise be chosen for the equality and walk every row this observer
 	// ever wrote instead of the window's span of reachability_started.
 	// A heartbeat counts as reached when it completed TLS with a certificate
-	// the validator's consensus key endorsed, or when this vantage reached
-	// the endpoint so again within a minute (ReachabilityWindow).
+	// the validator's consensus key endorsed or, from app version 12, was
+	// answered in plaintext, or when this vantage reached the endpoint so
+	// again within a minute (ReachabilityWindow).
 	var beats, beatsOK int64
 	if rn != nil {
-		beats, beatsOK = rn.beats, rn.identUp
+		beats, beatsOK = rn.beats, rn.answered
 	} else if err := db.QueryRowContext(ctx, netBeatsSQL(exv),
 		ex.args(win.startArg(), win.endArg(), s.vantage)...).Scan(&beats, &beatsOK); err != nil {
 		return nil, err
@@ -2141,12 +2149,20 @@ func (s *Server) computeNetwork(ctx context.Context, win Window, ex excludeSet, 
 type reachState struct {
 	at             string
 	host           string
-	reachable      bool // TCP and TLS ok
+	reachable      bool // TCP, and TLS or from app version 12 a plaintext answer
 	tcpOK          bool
 	tlsOK          bool
 	identityOK     bool
 	identityReason string
 	source         string // heartbeat | probe
+	// The plaintext connection of the row the state is read from (app
+	// version 12: opened after a handshake or a certificate that failed).
+	// The three are false on every row before that version. When the row is
+	// a reading's that asked in TLS alone and its certificate was refused,
+	// the first two are the endpoint check's before it (reachabilityNow).
+	plaintextTried bool // the row tried plaintext
+	plaintextOK    bool // and the endpoint answered
+	plainOnly      bool // that row answered in plaintext without completing TLS
 	// flaky: the newest check failed but the one before it, on the same
 	// host, succeeded. One timeout is not an outage (a 10s TLS deadline
 	// meets a transient path loss often enough), so the endpoint still
@@ -2155,7 +2171,8 @@ type reachState struct {
 	// row.
 	flaky bool
 	// confirmedFrom names the other vantage whose recent check of the same
-	// host completed TCP and TLS while this observer's own checks were
+	// host completed TCP and TLS (or, from app version 12, was answered in
+	// plaintext) while this observer's own checks were
 	// failing: the endpoint is up and the fault is on this observer's path.
 	// reachable is then set, with that check's identity verdict.
 	// alsoFailedFrom names the other vantage whose recent check failed too.
@@ -2256,12 +2273,18 @@ func (s *Server) reachabilityNow(ctx context.Context, only, asOf string) (map[st
 			var addr string
 			var st reachState
 			var tcp, tls, id int
-			if err := rows.Scan(&addr, &st.host, &st.at, &tcp, &tls, &id, &st.identityReason, &st.source); err != nil {
+			var pt sql.NullInt64
+			if err := rows.Scan(&addr, &st.host, &st.at, &tcp, &tls, &id, &st.identityReason, &st.source, &pt); err != nil {
 				rows.Close()
 				return nil, err
 			}
 			st.tcpOK, st.tlsOK = tcp == 1, tls == 1
-			st.reachable = st.tcpOK && st.tlsOK
+			// Reachable now: TCP, and TLS or a plaintext answer. plaintext_ok
+			// is NULL on every row that opened no plaintext connection, so
+			// such a row reads as it always did.
+			st.plaintextTried, st.plaintextOK = pt.Valid, pt.Valid && pt.Int64 == 1
+			st.reachable = st.tcpOK && (st.tlsOK || st.plaintextOK)
+			st.plainOnly = st.plaintextOK && !st.tlsOK
 			st.identityOK = id == 1
 			if cur, ok := out[addr]; !ok || st.at > cur.at {
 				out[addr] = st
@@ -2275,23 +2298,58 @@ func (s *Server) reachabilityNow(ctx context.Context, only, asOf string) (map[st
 	// The few endpoints whose newest answer failed: was the answer before it,
 	// on the same host, a success? One seek each, on the index the newest-row
 	// query already uses; nearly every endpoint answers and skips this.
+	//
+	// From app version 12 the same seek serves an endpoint whose newest
+	// answer came in plaintext without TLS: one such check after one that
+	// completed TLS is not yet "no TLS", as one failed check is not an
+	// outage. No row before that version has a plaintext answer, so there
+	// the loop asks and decides what it always did.
+	//
+	// And it serves an endpoint whose newest answer is a reading's that
+	// completed TLS with a certificate that was refused and opened no
+	// plaintext connection (unasked): a reading runs under the rule of its
+	// blob's settlement block, so for a retention window after the chain
+	// reaches version 12 the readings are of blobs settled below it and ask
+	// in TLS alone, while the heartbeat between them asks in plaintext too.
+	// The plaintext answer of the check before, when it opened such a
+	// connection, then stands beside the reading's certificate; without it
+	// the endpoint's state would change with whichever row came last. Below
+	// that version no check opened one, and the state is the reading's as
+	// it was.
 	for addr, st := range out {
-		if st.reachable {
+		unasked := st.source == "probe" && st.reachable && !st.plaintextTried && !st.identityOK && st.identityReason != ""
+		if st.reachable && !st.plainOnly && !unasked {
 			continue
 		}
 		var tcp, tls, id int
 		var reason string
-		err := s.q(ctx).QueryRowContext(ctx, `SELECT q.tcp_ok, q.tls_ok, q.identity_ok, q.identity_reason FROM reachability q
+		var pt sql.NullInt64
+		err := s.q(ctx).QueryRowContext(ctx, `SELECT q.tcp_ok, q.tls_ok, q.identity_ok, q.identity_reason, q.plaintext_ok FROM reachability q
 			WHERE q.validator_address = ? AND q.outcome <> 'PROBE_ERROR' AND +q.started_at < ? AND q.validator_host = ? AND +q.vantage = ?
-			ORDER BY q.rowid DESC LIMIT 1`, addr, st.at, st.host, s.vantage).Scan(&tcp, &tls, &id, &reason)
+			ORDER BY q.rowid DESC LIMIT 1`, addr, st.at, st.host, s.vantage).Scan(&tcp, &tls, &id, &reason, &pt)
 		if err != nil {
 			continue // no earlier answer, or unreadable: not flaky
 		}
-		if tcp == 1 && tls == 1 {
+		prev := pt.Valid && pt.Int64 == 1
+		switch {
+		case !st.reachable && tcp == 1 && (tls == 1 || prev):
 			st.flaky = true
 			st.identityOK, st.identityReason = id == 1, reason
-			out[addr] = st
+			// the plaintext fact of the check the identity verdict is from
+			st.plaintextTried, st.plaintextOK, st.plainOnly = pt.Valid, prev, prev && tls != 1
+		case st.plainOnly && tcp == 1 && tls == 1:
+			// one check without TLS after one with it is not yet "no TLS":
+			// the earlier certificate verdict stands for this check
+			st.identityOK, st.identityReason = id == 1, reason
+			st.plainOnly = false
+		case unasked && pt.Valid:
+			// the certificate is the reading's, the plaintext answer the
+			// check's before it
+			st.plaintextTried, st.plaintextOK = true, prev
+		default:
+			continue
 		}
+		out[addr] = st
 	}
 	if err := s.confirmFromOtherVantages(ctx, out, asOf); err != nil {
 		return nil, err
@@ -2306,7 +2364,7 @@ func (s *Server) reachabilityNow(ctx context.Context, only, asOf string) (map[st
 // reachability_latest_answer, which would hand back every row of the
 // validator in rowid order, is not a candidate. TestHotQueriesUseIndexes
 // pins the plan.
-const otherVantageSQL = `SELECT q.vantage, q.tcp_ok, q.tls_ok, q.identity_ok, q.identity_reason FROM reachability q
+const otherVantageSQL = `SELECT q.vantage, q.tcp_ok, q.tls_ok, q.identity_ok, q.identity_reason, q.plaintext_ok FROM reachability q
 	WHERE q.validator_address = ? AND q.started_at > ? AND q.started_at <= ?
 	  AND +q.outcome <> 'PROBE_ERROR' AND q.vantage <> ? AND q.validator_host = ?
 	ORDER BY q.started_at DESC LIMIT 1`
@@ -2314,9 +2372,11 @@ const otherVantageSQL = `SELECT q.vantage, q.tcp_ok, q.tls_ok, q.identity_ok, q.
 // confirmFromOtherVantages asks, for every endpoint this observer calls
 // unreachable (not up, so not flaky either), whether another vantage checked
 // the same host within confirmWithin of asOf (of now when unpinned). Its
-// newest such check decides: TCP and TLS completed there, so the endpoint is
+// newest such check decides: TCP and TLS completed there (or, from app
+// version 12, it was answered in plaintext), so the endpoint is
 // up and the failure is on this observer's path — reachable, with that
-// check's identity verdict, and confirmedFrom set; or it failed there too,
+// check's identity verdict and its plaintext answer, and confirmedFrom set;
+// or it failed there too,
 // and alsoFailedFrom says so. With no recent check from elsewhere nothing
 // changes. This observer's own failing check stays what lastEndpointCheck
 // reports.
@@ -2337,16 +2397,20 @@ func (s *Server) confirmFromOtherVantages(ctx context.Context, out map[string]re
 		}
 		var vantage, reason string
 		var tcp, tls, id int
-		err := s.q(ctx).QueryRowContext(ctx, otherVantageSQL, addr, lo, hi, s.vantage, st.host).Scan(&vantage, &tcp, &tls, &id, &reason)
+		var pt sql.NullInt64
+		err := s.q(ctx).QueryRowContext(ctx, otherVantageSQL, addr, lo, hi, s.vantage, st.host).Scan(&vantage, &tcp, &tls, &id, &reason, &pt)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if tcp == 1 && tls == 1 {
-			st.reachable, st.tcpOK, st.tlsOK = true, true, true
+		other := pt.Valid && pt.Int64 == 1
+		if tcp == 1 && (tls == 1 || other) {
+			st.reachable, st.tcpOK, st.tlsOK = true, true, tls == 1
 			st.identityOK, st.identityReason = id == 1, reason
+			// the plaintext fact of the check the identity verdict is from
+			st.plaintextTried, st.plaintextOK, st.plainOnly = pt.Valid, other, other && tls != 1
 			st.confirmedFrom = vantage
 		} else {
 			st.alsoFailedFrom = vantage
@@ -2393,7 +2457,7 @@ func latestAnswerSQL(table, ok, source, vantage, only, asOf string) (string, []a
 		args = append(args, asOf)
 	}
 	return v + `
-		SELECT r.validator_address, r.validator_host, r.started_at, r.tcp_ok, r.tls_ok, r.identity_ok, r.identity_reason, '` + source + `'
+		SELECT r.validator_address, r.validator_host, r.started_at, r.tcp_ok, r.tls_ok, r.identity_ok, r.identity_reason, '` + source + `', r.plaintext_ok
 		FROM v JOIN ` + table + ` r ON r.rowid = (
 			SELECT q.rowid FROM ` + table + ` q
 			WHERE q.validator_address = v.a AND q.` + ok + vq + pin + `
@@ -2473,6 +2537,17 @@ type validatorRow struct {
 	EndpointState  string `json:"endpoint_state,omitempty"`
 	IdentityStatus string `json:"identity_status"` // verified | expired | mismatch | unverified | no_tls | unreachable | unknown
 	IdentityReason string `json:"identity_reason,omitempty"`
+	// Plaintext is whether the endpoint answered in plaintext at the check
+	// its state is read from; absent when that check did not try. A check
+	// tries only from app version 12, where celestia-app's Fibre client
+	// connects in plaintext first and never sees the certificate, and only
+	// after its TLS handshake or its certificate failed with TCP connected.
+	// With it true the endpoint is reachable whatever IdentityStatus says
+	// (expired, mismatch, or no_tls when no handshake completed). When the
+	// state is read from a reading of a blob settled below version 12, which
+	// asks in TLS alone, and its certificate was refused, this is the answer
+	// of the endpoint check before it.
+	Plaintext *bool `json:"plaintext,omitempty"`
 	// ConfirmedFrom names another vantage whose check of the same host, in the
 	// last fifteen minutes, completed the handshake while this observer's own
 	// checks failed: EndpointState is then reachable, on that check's word,
@@ -2491,7 +2566,10 @@ type validatorRow struct {
 	// answered by the server at all; unchecked, the newest heartbeat could not
 	// ask or got no answer (ReadinessLastAnswer then says what the one before
 	// it got). Absent unless the endpoint is reachable with a verified
-	// identity and a heartbeat has asked. It is a record of its own: Reachable,
+	// identity and a heartbeat has asked; from app version 12 also published
+	// for an endpoint that answers in plaintext with a certificate that has
+	// only lapsed (the right key, its validity window off), asked on that
+	// plaintext connection. It is a record of its own: Reachable,
 	// Reachability and every rate stay as they are, whatever it says.
 	Readiness string `json:"readiness,omitempty"`
 	// Ready is true when Readiness is ready, false when not_ready, else null.
@@ -2504,10 +2582,15 @@ type validatorRow struct {
 	ReadinessLastAnswerAt *string `json:"readiness_last_answer_at,omitempty"`
 	// Reachability is how often this observer completed a TLS conversation with the
 	// endpoint over the window, with a certificate the validator's consensus
-	// key endorsed (one a publisher rejects counts as not reached), from the
-	// reachability heartbeat; a check that fell short counts as reached when
-	// this observer reached the endpoint so again within a minute, on the
-	// same UTC day (rollup.BeatRetried). The heartbeat goes to every
+	// key endorsed (one a client that connects over TLS rejects counts as
+	// not reached), or, from app version 12, where a v12 Fibre client
+	// connects in plaintext by default and never sees the certificate, was
+	// answered in plaintext after the handshake or the certificate failed,
+	// from the reachability heartbeat; a check that fell short counts as
+	// reached when this observer reached the endpoint so again within a
+	// minute, on the same UTC day (rollup.BeatRetried, or
+	// rollup.BeatAnswered for a retry answered in plaintext). The heartbeat
+	// goes to every
 	// registered validator, every five minutes, whether or not it was assigned
 	// anything. It is the closest thing here to "is the Fibre service
 	// running", and unlike the Service rate its coverage does not depend on
@@ -2523,11 +2606,14 @@ type validatorRow struct {
 	// IdentityValid is how often the certificate presented was endorsed by
 	// this validator's consensus key, over the heartbeats that got far enough
 	// to see a certificate. A validator whose endpoint is up but whose
-	// endorsement has lapsed is serving nothing a client will accept.
+	// endorsement has lapsed is serving nothing a client that connects over
+	// TLS will accept. It is the certificate's own figure at every app version:
+	// a plaintext answer is in neither its numerator nor its denominator.
 	IdentityValid Rate `json:"identity_rate_window"`
 	// LastUnreachableAt is the most recent heartbeat in the window that could
-	// not complete TLS and was not reached again within a minute
-	// (rollup.BeatRetried), and LastReachableAt the most recent that did, so a
+	// not complete TLS (nor, from app version 12, get an answer in
+	// plaintext) and was not reached again within a minute
+	// (rollup.BeatAnswered), and LastReachableAt the most recent that did, so a
 	// reader can tell a single outage from a service that is flapping, and
 	// the table can say how long the current state has held.
 	LastUnreachableAt *string `json:"last_unreachable_at"`
@@ -2634,21 +2720,39 @@ func identityStatus(st *reachState) string {
 		}
 		return "unreachable"
 	}
+	if st.plainOnly {
+		// Up on a plaintext answer alone (app version 12): no TLS handshake
+		// completed, so no certificate was seen. Never set on a row before
+		// that version.
+		return "no_tls"
+	}
 	if st.identityOK {
 		return "verified"
 	}
-	switch st.identityReason {
-	case "":
+	switch {
+	case st.identityReason == "":
 		// TCP and TLS both succeeded, but no identity verdict was recorded
 		// (an older row, or a probe that stopped before the identity step).
 		return "unverified"
-	case "cert_expired", "cert_not_yet_valid", "window_empty", "window_too_long":
+	case lapsedReason(st.identityReason):
 		// The right key endorsed it and the signed window has lapsed: a
 		// renewal running late, which the prober files as IDENTITY_EXPIRED.
 		// Calling it a mismatch accused the operator of the wrong thing.
 		return "expired"
 	}
 	return "mismatch"
+}
+
+// lapsedReason reports an identity reason that says the right consensus key
+// endorsed the certificate and only its signed validity window is off:
+// expired, not yet valid, empty or too long. Every other reason is a
+// certificate that is not this validator's.
+func lapsedReason(r string) bool {
+	switch r {
+	case "cert_expired", "cert_not_yet_valid", "window_empty", "window_too_long":
+		return true
+	}
+	return false
 }
 
 func (s *Server) validatorRows(ctx context.Context, win Window, only string) ([]validatorRow, error) {
@@ -2967,16 +3071,17 @@ func (s *Server) validatorRows(ctx context.Context, win Window, only string) ([]
 		}
 		for hrows.Next() {
 			var addr string
-			var seen, up, ident int64
+			var seen, up, ident, answered int64
 			var lastDown, lastUp sql.NullString
-			if err := hrows.Scan(&addr, &seen, &up, &ident, &lastDown, &lastUp); err != nil {
+			if err := hrows.Scan(&addr, &seen, &up, &ident, &lastDown, &lastUp, &answered); err != nil {
 				hrows.Close()
 				return nil, err
 			}
 			v := get(addr)
-			// reached: TLS completed with a certificate its consensus key
-			// endorsed, at the check or within a minute of it (valBeatsSQL)
-			v.Reachability = rate(ident, seen)
+			// answered: TLS with a certificate its consensus key endorsed,
+			// or from app version 12 a plaintext answer, at the check or
+			// within a minute of it (valBeatsSQL)
+			v.Reachability = rate(answered, seen)
 			// Denominator is the heartbeats that reached TLS, not all of them: an
 			// unreachable endpoint presented no certificate, and counting that as
 			// an identity failure would report the same outage twice.
@@ -3038,10 +3143,18 @@ func (s *Server) validatorRows(ctx context.Context, win Window, only string) ([]
 		stc := st
 		v.IdentityStatus = identityStatus(&stc)
 		v.IdentityReason = st.identityReason
+		if st.plaintextTried {
+			b := st.plaintextOK
+			v.Plaintext = &b
+		}
 		v.ConfirmedFrom, v.AlsoFailedFrom = st.confirmedFrom, st.alsoFailedFrom
-		// Readiness is asked only of an endpoint that is up with a verified
-		// identity, and is read only of one.
-		if v.EndpointState == "reachable" && v.IdentityStatus == "verified" {
+		// Readiness is read only of an endpoint that is up and whose answer
+		// speaks for this validator: its identity verified, or, from app
+		// version 12, a plaintext answer beside a certificate that has only
+		// lapsed (the right key). A server's own checks test its own key, so
+		// the answer of an endpoint that did not show this validator's key
+		// is left in the record and not published.
+		if v.EndpointState == "reachable" && (v.IdentityStatus == "verified" || (v.IdentityStatus == "expired" && st.plaintextOK)) {
 			rd, err := s.readinessNow(ctx, addr, st.host, win.asOfArg())
 			if err != nil {
 				return nil, err
@@ -4639,6 +4752,12 @@ type probeRow struct {
 	// timed-out peer): the outcome of the first attempt, so a reader can see
 	// "the first try timed out" rather than only the final answer.
 	RetryFirstOutcome string `json:"retry_first_outcome,omitempty"`
+	// Plaintext is whether this request's plaintext connection answered;
+	// absent when it opened none. A request opens one only for a blob
+	// settled from app version 12, after its TLS handshake or its
+	// certificate failed with TCP connected. With it true the row's outcome
+	// and rows are that connection's.
+	Plaintext *bool `json:"plaintext,omitempty"`
 	// The evidence behind the verdict, when the row carries it (rows from
 	// before schema 9 do not): the row indices returned, a digest of the
 	// returned payload, the gRPC status code, and the promise whose shard
@@ -4688,7 +4807,9 @@ type probeRow struct {
 	// judged on its own answers: served is the answer that handed over its
 	// own rows; not_served is its last answer when none served and none was
 	// this observer's gap (no such shard, rows that do not verify or fewer of
-	// its own than it holds, a wrong certificate, no registered host, an
+	// its own than it holds, a wrong certificate (for a blob settled from app
+	// version 12, only when the endpoint did not answer in plaintext
+	// either), no registered host, an
 	// endpoint that could not be reached, a timeout, a refusal at the
 	// server's own limit or a server error, every time); empty is an
 	// answer a later one replaced,
@@ -4752,13 +4873,18 @@ func (s *Server) probeRows(ctx context.Context, where string, limit int, withRow
 		var counted, key string
 		var late bool
 		var subset int
+		var plain sql.NullInt64
 		if err := rows.Scan(&p.Vantage, &p.PromiseHash, &p.ValidatorAddress, &p.ValidatorHost, &assigned, &att, &p.AssignedRowCount, &p.ScheduleLabel,
 			&p.ScheduledAt, &p.StartedAt, &p.Phase, &p.Outcome, &p.Classification, &p.Reason, &p.RowsReturned, &p.RowsExpected,
 			&p.TotalDurationMS, &p.RawError, &p.RetryFirstOutcome,
 			&idxJSON, &p.RowsSHA256, &p.RPCCode, &p.ShadowedBy,
 			&p.ShadowGap, &p.ClassificationAtProbe, &p.AmendedAt, &p.HostAtSettlement, &p.SettlementHostOutcome, &served,
-			&held, &p.PhaseAtProbe, &p.CorrectedAt, &counted, &late, &key, &p.NextAttemptDue, &subset); err != nil {
+			&held, &p.PhaseAtProbe, &p.CorrectedAt, &counted, &late, &key, &p.NextAttemptDue, &subset, &plain); err != nil {
 			return nil, err
+		}
+		if plain.Valid {
+			b := plain.Int64 == 1
+			p.Plaintext = &b
 		}
 		p.Attempt = probe.AttemptOfKey(key)
 		if p.Outcome == string(probe.OutcomePartial) {
@@ -4837,7 +4963,7 @@ func probeRowsSQL(where string, limit int, withRows bool) string {
 		COALESCE(host_at_settlement, ''), COALESCE(settlement_host_outcome, ''), settlement_host_served,
 		retention_unverified, COALESCE(phase_at_probe, ''), COALESCE(corrected_at, ''),
 		` + rollup.CountedClass("probes") + `, ` + lateSQL + `, dedupe_key,
-		COALESCE(next_attempt_due, ''), rows_subset_of_assignment
+		COALESCE(next_attempt_due, ''), rows_subset_of_assignment, plaintext_ok
 		FROM probes`
 	if where != "" {
 		q += " WHERE " + where

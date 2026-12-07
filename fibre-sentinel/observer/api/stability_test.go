@@ -274,8 +274,9 @@ func TestReachabilityHistoryIsPublishedPerValidator(t *testing.T) {
 	}
 
 	// v2 completed TLS on seven heartbeats, but on two of them with a
-	// certificate no longer endorsed, which a publisher rejects as surely as
-	// no answer: 5 of its 10 count as reached.
+	// certificate no longer endorsed, which a client that connects over TLS
+	// rejects as surely as no answer (no plaintext answer on record): 5 of its
+	// 10 count as reached.
 	v2 := vals["v2"]
 	if v2.Uptime.Num != 5 || v2.Uptime.Den != 10 {
 		t.Errorf("v2 reachability_window = %d/%d, want 5/10", v2.Uptime.Num, v2.Uptime.Den)
