@@ -366,8 +366,14 @@ those results. The heights right after such a one, answered the same way,
 are recorded at once rather than after ten minutes each, so a stretch of
 results a node never kept is crossed without the ten-minute wait per
 height. Each height of it still re-reads the validator registry and
-appends a line per registered validator to `host_history.jsonl`, so a long
-stretch writes that file heavily while it is crossed. At the tip the same answer is the second between the node
+records every registered validator again: a line each in
+`host_history.jsonl`, and an entry each in the host history `state.json`
+carries, which every checkpoint writes whole from then on. 4,500 such
+heights with 100 registered validators leave 450,000 entries there, and
+the scanner slows as they add up. Heights listed in `SKIP_HEIGHTS` before
+the scan reaches them (Runbook, "The scanner crash-loops on one block")
+are recorded as gaps without any of that, and the registry is re-read
+once, after the last of them. At the tip the same answer is the second between the node
 storing a block and committing it; it is retried quietly and logged only
 if its fifth attempt fails too, about four seconds on. A chain halt is warned about every
 five minutes and waited out; `Restart=always` in the units is for
