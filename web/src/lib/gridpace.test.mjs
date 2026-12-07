@@ -4,8 +4,9 @@
 // comes about every 2.6 s (2.9 s measured) and nothing waits; from v12 one comes every 0.8 s, and with a blob, or a
 // full row of them, in every block the grid still takes each block as it comes: none waits a block, none is merged
 // with the next, none is lost. With the slide the grid had before (MAX_MS at any pace) the same stream falls behind,
-// which is what the pace is for. The modules are TypeScript with no imports, so the test compiles them with the
-// project's own TypeScript.
+// which is what the pace is for. A place's glow starts as the place comes into view and is taken off by the next
+// move: at 0.8 s each ends with its block, the last of many too. The modules are TypeScript with no imports, so the
+// test compiles them with the project's own TypeScript.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,10 +18,17 @@ const load = (file) => {
   return import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
 };
 const { Pacer, SPREAD_MS } = await load("./pace.ts");
-const { slide, SLIDE_MS, MAX_MS } = await load("./conveyor.ts");
-const { paced } = await load("./blockpace.ts");
+const { slide, enters, SLIDE_MS, MAX_MS } = await load("./conveyor.ts");
+const { paced, fitted, LEAST_MS } = await load("./blockpace.ts");
 
 const COLS = 10;
+/** an arrival's glow at the pace it was drawn for: RecentBlobs' GLOW_MS, the 1.4 s of .rb-glow in globals.css */
+const GLOW_MS = 1400;
+/** the glow of each place of a beat of n blobs at a pace, as RecentBlobs' render sets it: [when it starts, how long it lasts], newest first */
+const glows = (n, pace) => {
+  const s = slide(n, COLS, paced(MAX_MS, pace));
+  return Array.from({ length: n }, (_, i) => [enters(i, s), fitted(paced(GLOW_MS, pace), enters(i, s), pace)]);
+};
 
 /**
  * The grid in 25 ms steps, as RecentBlobs' schedule() runs it: arrivals is [ms, height, item][], in the order they
@@ -129,4 +137,35 @@ test("0.8 s blocks read once a second (a page that polls, a scanner that does): 
     if (lag) second++;
   }
   assert.equal(second, 20, "the second block of a read, SPREAD_MS after the first and before the next read");
+});
+
+test("0.8 s blocks: each place's glow is over as the next block comes, however many blobs the block brought", () => {
+  for (let n = 1; n <= COLS; n++) {
+    for (const [i, [enter, glow]] of glows(n, 800).entries()) {
+      assert.ok(glow >= LEAST_MS && glow <= 600, `${n} blobs, place ${i}: ${glow} ms`);
+      // the next block's move, 0.8 s after this one, takes the glow off: by then it is over, or within 50 ms of it
+      assert.ok(enter + glow <= 800 + 50, `${n} blobs, place ${i}: from ${enter} ms for ${glow} ms`);
+    }
+  }
+  // a lone blob and the first places of a block glow for three quarters of a block, as before
+  assert.deepEqual(glows(1, 800), [[0, 600]]);
+  assert.deepEqual(glows(2, 800), [[150, 600], [0, 600]]);
+  // the newest, the ringed one, comes into view last: it glows for what is left of the block, and no less than 300 ms
+  assert.deepEqual(glows(4, 800), [[450, 350], [300, 500], [150, 600], [0, 600]]);
+  assert.deepEqual(glows(10, 800)[0], [540, LEAST_MS]);
+  assert.deepEqual(glows(10, 800)[9], [0, 600]);
+  // with one length for every place, as it was, the newest of four would glow until 1050 ms: cut by the next block
+  assert.ok(glows(4, 800)[0][0] + paced(GLOW_MS, 800) > 800);
+});
+
+test("2.6 and 2.9 s blocks: every place glows for the 1.4 s it always did, the last of a full row too", () => {
+  for (const pace of [2600, 2900]) {
+    // 30: what a grid held under the pointer lets out in one move
+    for (const n of [1, 2, 4, 6, 10, 30]) {
+      for (const [i, [enter, glow]] of glows(n, pace).entries()) {
+        assert.equal(glow, GLOW_MS, `${n} blobs at ${pace} ms, place ${i}`);
+        assert.ok(enter + glow < pace, "and is over within the block");
+      }
+    }
+  }
 });

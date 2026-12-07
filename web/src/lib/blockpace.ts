@@ -10,6 +10,8 @@
  * - Until the page has seen two blocks it is BLOCK_MS, the pace through v11: a guess that lasts one block.
  * - paced() keeps what the design gives a light or a move at the pace it was drawn for, and cuts it to LIT of a
  *   block where blocks come faster, so each block's ends before the next one's begins and two blocks read as two.
+ * - fitted() is for what begins part of the way into a block (the grid's places come into view one after another):
+ *   it ends with the block rather than run into the next.
  *
  * No imports, no clock of its own: its test (blockpace.test.mjs) runs it as it is.
  */
@@ -54,4 +56,14 @@ export class BlockPace {
 export function paced(full: number, blockMs: number): number {
   if (!(blockMs > 0)) return full;
   return Math.min(full, Math.max(LEAST_MS, Math.round(blockMs * LIT)));
+}
+
+/**
+ * How long a thing lasts that begins `after` ms into its block's time on the page (a place of the grid that comes
+ * into view that long after its move began): ms while it then ends within the block, otherwise what is left of the
+ * block, and never under LEAST_MS, so the last to begin may run that little past the block. Never longer than ms.
+ */
+export function fitted(ms: number, after: number, blockMs: number): number {
+  if (!(blockMs > 0)) return ms;
+  return Math.min(ms, Math.max(LEAST_MS, Math.round(blockMs) - after));
 }

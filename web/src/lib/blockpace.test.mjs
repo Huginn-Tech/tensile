@@ -2,8 +2,8 @@
 // lasts at that pace. The pace is the middle of the last steps between the blocks the tip named, a guess before the
 // first; a tip that steps over blocks measures the same, one long step moves nothing, and a chain that changes its
 // pace (2.6 s through app v11, 0.8 s from v12) is followed within a few blocks. What is shown once a block keeps its
-// length at 2.6 s and ends within the block at 0.8 s. The module is TypeScript with no imports, so the test compiles
-// it with the project's own TypeScript.
+// length at 2.6 s and ends within the block at 0.8 s, and what begins part of the way into a block ends with it. The
+// module is TypeScript with no imports, so the test compiles it with the project's own TypeScript.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -14,7 +14,7 @@ const load = (file) => {
   const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
   return import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
 };
-const { BlockPace, paced, BLOCK_MS, SPAN, LIT, LEAST_MS } = await load("./blockpace.ts");
+const { BlockPace, paced, fitted, BLOCK_MS, SPAN, LIT, LEAST_MS } = await load("./blockpace.ts");
 
 /** n blocks from height `from`, ms apart, the first at t0 */
 const feed = (p, from, n, ms, t0 = 1_000_000) => {
@@ -90,4 +90,26 @@ test("what is shown once a block keeps its length at 2.6 s and is over within th
   assert.equal(paced(1800, 200), LEAST_MS);
   assert.equal(paced(1800, 0), 1800, "no pace, no cut");
   assert.equal(paced(1800, NaN), 1800);
+});
+
+test("what begins part of the way into a block ends with the block: never longer than it was, never a flicker", () => {
+  // the grid's glow at 0.8 s, 600 ms, from when its place comes into view
+  assert.equal(fitted(600, 0, 800), 600, "from the block's start: its own length");
+  assert.equal(fitted(600, 150, 800), 600, "it still ends within the block");
+  assert.equal(fitted(600, 300, 800), 500, "what is left of the block");
+  assert.equal(fitted(600, 450, 800), 350);
+  assert.equal(fitted(600, 540, 800), LEAST_MS, "the last to begin: no shorter, and 40 ms past the block");
+  assert.equal(fitted(600, 900, 800), LEAST_MS);
+  // at 2.6 s the longest wait of a slide, 0.9 s, leaves the glow's 1.4 s whole
+  assert.equal(fitted(1400, 900, 2600), 1400);
+  assert.equal(fitted(1400, 900, 2900), 1400);
+  assert.equal(fitted(1400, 900, BLOCK_MS), 1400, "and before the page has measured a block");
+  for (let after = 0; after <= 1200; after += 30) {
+    const v = fitted(600, after, 800);
+    assert.ok(v <= 600 && v >= LEAST_MS, `${after}: ${v}`);
+    assert.ok(after + v <= Math.max(800, after + LEAST_MS), `${after}: ${v}`);
+  }
+  assert.equal(fitted(200, 700, 800), 200, "what is shorter than the least is not made longer");
+  assert.equal(fitted(600, 300, 0), 600, "no pace, no cut");
+  assert.equal(fitted(600, 300, NaN), 600);
 });

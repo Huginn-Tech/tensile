@@ -11,7 +11,7 @@ import { recheck } from "@/lib/recheck";
 import { announce } from "@/lib/mapflash";
 import { Pacer, news } from "@/lib/pace";
 import { slide, frames, enters, MAX_MS } from "@/lib/conveyor";
-import { paced } from "@/lib/blockpace";
+import { paced, fitted } from "@/lib/blockpace";
 
 /**
  * The overview's recent blobs: the newest settlements as a grid of squares,
@@ -36,7 +36,11 @@ import { paced } from "@/lib/blockpace";
  * glow keep within three quarters of a block where that is less (paced,
  * lib/blockpace.ts: 600 ms at 0.8 s), so a blob in every block is a move and
  * a glow a block, each over before the next, and the grid stays with the
- * chain. A lone blob's 420 ms is the same at either pace.
+ * chain. A lone blob's 420 ms is the same at either pace. Of a block's
+ * several the last come into view late in the block (the newest of four
+ * at 450 ms), and a glow of 600 ms from there would be cut by the next
+ * block's move: each place glows for what is left of the block after it
+ * comes into view, and no less than 300 ms (fitted, lib/blockpace.ts).
  *
  * A block that comes in alone moves the grid the moment it is read: the
  * tip brings each block as it is committed, already an even beat. Blocks
@@ -396,7 +400,8 @@ type PlaceProps = { c: Cell; i: number; fresh: boolean; enter: number; glow: num
  * only to slide out of view. A place keeps its element from one move to the next and only takes the
  * next blob's attributes; an arrival's glow is the blob's own element, so it is new, and plays once,
  * whenever the blob in the place changes, from when its place comes into view (enter, ms), for the
- * stylesheet's 1.4 s or, where blocks come faster, for glow ms (0: the stylesheet's). A plain link, with the
+ * stylesheet's 1.4 s or, where blocks come faster, for glow ms (0: the stylesheet's), which is the place's
+ * own: one that comes into view later in a block glows for less. A plain link, with the
  * app's router on a plain click: fifty of Next's links re-rendering on every read were the cost of a
  * move.
  */
@@ -629,9 +634,8 @@ export default function RecentBlobs() {
   const rows = Array.from({ length: ROWS }, (_, r) => r);
   const mv = shown.move;
   const sl = mv && motion ? slide(mv.n, COLS, paced(MAX_MS, mv.pace)) : null;
-  // the glow at the move's pace, where that is less than the stylesheet's (0: the stylesheet's)
+  // the glow at the move's pace: the stylesheet's 1.4 s through app v11, less where blocks come faster
   const glowMs = mv ? paced(GLOW_MS, mv.pace) : GLOW_MS;
-  const glow = glowMs < GLOW_MS ? glowMs : 0;
   return (
     <>
       <div className="rb" data-state={state}>
@@ -653,9 +657,13 @@ export default function RecentBlobs() {
                   const ghost = k >= COLS;
                   if (!c) return ghost ? null : <span key={`p${k}`} className="rb-c rb-empty" aria-hidden="true" />;
                   const fresh = !!sl && mv!.fresh.has(c.b.promise_hash);
+                  const enter = sl ? enters(i, sl) : 0;
+                  // a place that comes into view late in a fast block glows for what is left of the block, so the
+                  // next block's move takes off a glow that is over; 0, the stylesheet's, where 1.4 s fits (2.6 s blocks)
+                  const g = fresh ? fitted(glowMs, enter, mv!.pace) : GLOW_MS;
                   return (
                     <Place key={`p${k}`} c={c} i={i} ghost={ghost} onOpen={onOpen}
-                      fresh={fresh} enter={sl ? enters(i, sl) : 0} glow={fresh ? glow : 0} on={sel === c.b.promise_hash}
+                      fresh={fresh} enter={enter} glow={g < GLOW_MS ? g : 0} on={sel === c.b.promise_hash}
                       tab={!ghost && i === Math.min(focusAt, cells.length - 1)} onShow={onShow} onKey={walk} onFocusAt={setFocusAt} />
                   );
                 })}

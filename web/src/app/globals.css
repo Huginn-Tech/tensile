@@ -1539,7 +1539,8 @@ a.rb-c { pointer-events: auto; }
 a.rb-c:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; z-index: 1; }
 /* an arrival: its square comes in lit and glowing, then cools to the settled tone over 1.4 s; once per read. Where
    blocks come faster than that (0.8 s from app v12) the grid sets a shorter glow on the element, three quarters of a
-   block (RecentBlobs.tsx), so a blob in every block is a glow a block */
+   block or, for a place that comes into view late in its block, what is left of the block (RecentBlobs.tsx), so a
+   blob in every block is a glow a block */
 .rb-glow { position: absolute; inset: 0; border-radius: inherit; background: var(--rb-lit); box-shadow: 0 0 14px 1px var(--rb-glow); opacity: 0; pointer-events: none; animation: rb-glow 1.4s ease-out both; }
 @keyframes rb-glow { 0% { opacity: 1; } 35% { opacity: .75; } 100% { opacity: 0; } }
 
