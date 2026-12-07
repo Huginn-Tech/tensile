@@ -69,7 +69,7 @@ const (
 	// dialled, so it is no more a statement about the shard than
 	// NO_REGISTERED_HOST is.
 	OutcomeNonCanonicalHost Outcome = "NONCANONICAL_HOST"
-	// OutcomeBadHost:the registered host is an address this observer will
+	// OutcomeBadHost: the registered host is an address this observer will
 	// not connect to — loopback, a private or link-local range, or the
 	// unspecified address. The chain validates only the host:port shape, so
 	// any of those can be registered, and a public observer that dialled

@@ -66,8 +66,11 @@ func (r *rowCheck) Add(proofs []*rsema1d.RowProof, rlcv rlc.Vector) ([]*rsema1d.
 // the answer does not verify. Until one answer has verified in full, an
 // answer is verified in full with its own RLC vector (Verifier.Verify, one
 // at a time); after that, only its original rows, against the RLC that
-// verified (Verifier.VerifyShared, concurrently). Its parity rows and every
-// Merkle proof are left to Reconstructor.Add.
+// verified (Verifier.VerifyShared, concurrently). Both calls check the
+// Merkle proofs of the rows they are given, and Reconstructor.Add checks
+// every row's again with a Verifier of its own, so the rows checked here
+// are proven twice. The parity rows of an answer after the first are left
+// to Reconstructor.Add alone.
 func (r *rowCheck) check(proofs []*rsema1d.RowProof, rlcv rlc.Vector) (rlc.Vector, error) {
 	if r.ready.Load() {
 		return r.rlc, r.originals(proofs)

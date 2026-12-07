@@ -1255,12 +1255,13 @@ func (p *Prober) readLabel() string {
 // unmarshalled copy is about a gibibyte resident at the peak.
 //
 // It does not count what a reading holds besides its transfers: each blob
-// being read keeps its verifier (about 4.3 MiB at K = 4096, N = 12288) and
-// the rows of the first shard it verified (up to about 7 MiB at mocha's
-// largest shard) until it finishes. Readings are bounded by
-// BlobConcurrency, so at 16 running that is under 200 MiB more. A later
-// attempt of a full reading builds a verifier of its own, and is charged
-// it here beside its shard (verifierBytes).
+// being read keeps its verifiers (the Reconstructor's and, from
+// celestia-app v12, the row check's own: about 4.3 MiB each at K = 4096,
+// N = 12288) and the rows of the first shard it verified (up to about
+// 7 MiB at mocha's largest shard) until it finishes. Readings are bounded
+// by BlobConcurrency, so at 16 running that is about 250 MiB more. A later
+// attempt of a full reading builds verifiers of its own, and is charged
+// one of them here beside its shard (verifierBytes).
 const defaultInFlightBytes = 512 << 20
 
 // byteSem admits work by weight as well as by count. A single item heavier

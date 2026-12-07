@@ -24,16 +24,16 @@ func result(err error, msgs ...Msg) Record {
 }
 
 // inMessage is err as runMsgs returns it for the message at index i. The
-// format string is the one literal copied: cosmos-sdk baseapp/baseapp.go:927
-// (runMsgs, unexported).
+// format string is the one literal copied: cosmos-sdk baseapp/baseapp.go:1003
+// (fork v0.53.9; runMsgs, unexported).
 func inMessage(err error, i int) error {
 	return errorsmod.Wrapf(err, "failed to execute message; message index: %d", i)
 }
 
 var (
-	// x/fibre keeper msg_server.go:53, over the bank's spendable-balance error.
+	// x/fibre keeper msg_server.go:55, over the bank's spendable-balance error.
 	depositErr = errorsmod.Wrapf(errorsmod.Wrapf(sdkerrors.ErrInsufficientFunds, "spendable balance %s is smaller than %s", "10utia", "1000000utia"), "failed to transfer funds to escrow")
-	// x/fibre keeper msg_server.go:79.
+	// x/fibre keeper msg_server.go:88.
 	withdrawalErr = errorsmod.Wrapf(sdkerrors.ErrNotFound, "escrow account not found for signer: %s", "celestia1abc")
 	// x/valaddr keeper msg_server.go.
 	hostErr = valaddrtypes.ErrInvalidValidator.Wrapf("validator not found: %v", "celestiavaloper1abc")
