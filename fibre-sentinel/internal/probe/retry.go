@@ -785,8 +785,10 @@ func (p *Prober) currentHost(ctx context.Context, pub scan.Publication, t Target
 // rows (an rsema1d Reconstructor for one request: the RLC shards and the
 // decoder's work space, taken as four 64-byte words per row of the code,
 // and a root per original row: about 4.1 MiB at K = 4096, N = 12288),
-// charged to the byte budget beside the shard. A reading's requests share
-// one Reconstructor and are not charged it (defaultInFlightBytes).
+// charged to the byte budget beside the shard. From celestia-app v12 the
+// row check holds a second verifier beside the Reconstructor's own
+// (rowCheck), which is not charged. A reading's requests share one
+// Reconstructor and are not charged it (defaultInFlightBytes).
 func verifierBytes(originalRows, totalRows int) int64 {
 	if totalRows <= 0 {
 		return 0
