@@ -9,11 +9,29 @@
  * - flush() lets everything out at once: the page was hidden, or the grid was held under the pointer.
  *
  * Every item goes out exactly once, in height order, in a beat with the rest of its block.
+ *
+ * Of the blocks one read brought, the newest is news, and so is one that settled less than NEWS_MS before it (news):
+ * the map bursts and its pill names those; an older one comes onto the grid quietly, as what a stall held back.
+ * Through app v11 two blocks are 2.6 s apart, so only the newest of a read is news, as it always was. From v12 they
+ * are 0.8 s apart and two can reach a page in one read with no stall behind it (the scanner stored both between two
+ * looks of the API, or a page that polls once a second stepped over one): each goes out in a beat of its own, as
+ * above, and each has its burst. Blocks that go out together in one beat (MAX waiting, a flush) are one move, and
+ * of one move the map still bursts the newest block alone.
  */
 
 /** ms between two blocks that came in together */
 export const SPREAD_MS = 500;
 const MAX = 4;
+/** how long before the newest block of a read an older one may have settled and still be news: under a block through app v11 */
+export const NEWS_MS = 2000;
+
+/**
+ * whether a block of a read is still news beside the read's newest: at and top are the two blocks' own times (ms). A
+ * time that cannot be read is not news
+ */
+export function news(at: number, top: number): boolean {
+  return top - at < NEWS_MS;
+}
 
 type Block<T> = { height: number; at: number; items: T[] };
 

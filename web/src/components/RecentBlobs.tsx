@@ -9,7 +9,7 @@ import Info from "@/components/Info";
 import { lane } from "@/lib/status";
 import { recheck } from "@/lib/recheck";
 import { announce } from "@/lib/mapflash";
-import { Pacer } from "@/lib/pace";
+import { Pacer, news } from "@/lib/pace";
 import { slide, frames, enters, MAX_MS } from "@/lib/conveyor";
 import { paced } from "@/lib/blockpace";
 
@@ -48,7 +48,9 @@ import { paced } from "@/lib/blockpace";
  * endorsers (?endorsers=1), so the grid, the latest blob's card, the burst
  * and the pill read one answer, in the same frame. Of the blocks one read
  * brings after a stall, only the newest bursts and is named: the older come
- * onto the grid quietly.
+ * onto the grid quietly. A block that settled within 2 s of the read's
+ * newest is no stall's: at v12's 0.8 s two blocks often come in one read,
+ * and each bursts and is named in its own move (lib/pace.ts, news).
  *
  * The readout names its blob's state as Tensile has it, in a small label
  * between its heading and its age: in its retention window until Tensile
@@ -500,8 +502,11 @@ export default function RecentBlobs() {
     const now = performance.now();
     const came = feed.cells.filter((c) => c.seq > offered.current).sort((a, b) => a.seq - b.seq);
     const top = came.reduce((m, c) => Math.max(m, c.b.settlement_height), 0);
+    // an older block of the read is quiet unless it settled just before the newest (lib/pace.ts, news): never
+    // through app v11, the block or two before at v12's 0.8 s
+    const topAt = Date.parse(came.find((c) => c.b.settlement_height === top)?.b.settlement_time ?? "");
     for (const c of came) {
-      if (c.b.settlement_height < top) quiet.current.add(c.b.promise_hash);
+      if (c.b.settlement_height < top && !news(Date.parse(c.b.settlement_time), topAt)) quiet.current.add(c.b.promise_hash);
       p.offer(c.b.settlement_height, c, now);
     }
     waiting.current += came.length;

@@ -1,6 +1,7 @@
 // pace.ts (npm test; node --test): the overview's blob stream with no wait and no stutter. A block that comes alone
 // goes out the moment it is in; blocks that come together go out one at a time, SPREAD_MS apart, or in one beat when
-// many wait; every blob once and in order. The module is TypeScript with no imports, so the test compiles it with the
+// many wait; every blob once and in order. Of the blocks one read brought, which are news (the map bursts, the pill
+// names) and which a stall held back. The module is TypeScript with no imports, so the test compiles it with the
 // project's own TypeScript.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +13,7 @@ const load = (file) => {
   const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
   return import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
 };
-const { Pacer, SPREAD_MS } = await load("./pace.ts");
+const { Pacer, SPREAD_MS, NEWS_MS, news } = await load("./pace.ts");
 
 /**
  * Runs a stream through a pacer in 25 ms steps: arrivals is [ms, height, item][], in the order they come in.
@@ -82,4 +83,21 @@ test("flush lets everything out at once; a late blob of a block let out goes wit
   assert.equal(p.due(), 10 + SPREAD_MS, "spread from the flush");
   assert.deepEqual(p.take(p.due()), ["late"]);
   assert.deepEqual(p.take(p.due()), ["d"]);
+});
+
+test("of the blocks one read brought, the newest is news and so is one settled just before it; a stall's older blocks are not", () => {
+  const top = Date.parse("2026-12-10T10:00:10Z");
+  assert.ok(news(top, top), "the newest itself");
+  // from app v12 a block is 0.8 s: the block or two before the newest came with it, not after a stall
+  assert.ok(news(top - 800, top));
+  assert.ok(news(top - 1600, top));
+  assert.ok(!news(top - 2400, top), "the third before it is what a stall held back");
+  // through app v11 a block is 2.6 s (2.9 s measured): only the newest of a read is news, as it always was
+  assert.ok(!news(top - 2600, top));
+  assert.ok(!news(top - 2900, top));
+  assert.ok(!news(top - NEWS_MS, top));
+  assert.ok(!news(top - 60000, top));
+  // a time that cannot be read is not news
+  assert.ok(!news(NaN, top));
+  assert.ok(!news(top, NaN));
 });

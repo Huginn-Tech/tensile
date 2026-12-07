@@ -112,7 +112,7 @@ test("2.9 s blocks: the slide is the one it always was, and a full row in every 
 });
 
 test("0.8 s blocks read once a second (a page that polls, a scanner that does): the two blocks of one read are two beats", () => {
-  // a block is brought by the first read at or after it: every fifth read brings two
+  // a block is brought by the first read at or after it: every fourth read brings two
   const readOf = (h) => Math.ceil((800 * h) / 1000) * 1000;
   const arrivals = [], came = new Map();
   for (let h = 1; h <= 100; h++) {
