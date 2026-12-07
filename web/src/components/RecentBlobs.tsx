@@ -3,14 +3,15 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { API_BASE, isDown, lost, noAnswer, onBack, onReach, reach, useApi, type Blob, int, pctOf, bytes, whenUTC, utcWord } from "@/lib/api";
-import { onBlobs, settledAt, useTip } from "@/lib/tip";
+import { blockPace, onBlobs, settledAt, useTip } from "@/lib/tip";
 import RollNumber, { reducedMotion } from "@/components/RollNumber";
 import Info from "@/components/Info";
 import { lane } from "@/lib/status";
 import { recheck } from "@/lib/recheck";
 import { announce } from "@/lib/mapflash";
 import { Pacer } from "@/lib/pace";
-import { slide, frames, enters } from "@/lib/conveyor";
+import { slide, frames, enters, MAX_MS } from "@/lib/conveyor";
+import { paced } from "@/lib/blockpace";
 
 /**
  * The overview's recent blobs: the newest settlements as a grid of squares,
@@ -27,6 +28,15 @@ import { slide, frames, enters } from "@/lib/conveyor";
  * block's several come in one place at a time, 150 ms apart and within 1 s
  * however many, the oldest first, each glowing for 1.4 s as it comes into
  * view (lib/conveyor.ts). The newest is ringed; nothing else moves.
+ *
+ * Those are the times at the pace they were drawn for, a block about every
+ * 2.6 s (through app v11). From v12 a block comes every 0.8 s, and a move
+ * that outlasts a block holds the next one back: each move takes the chain's
+ * pace as its beat goes out (blockPace, lib/tip.ts), and its slide and its
+ * glow keep within three quarters of a block where that is less (paced,
+ * lib/blockpace.ts: 600 ms at 0.8 s), so a blob in every block is a move and
+ * a glow a block, each over before the next, and the grid stays with the
+ * chain. A lone blob's 420 ms is the same at either pace.
  *
  * A block that comes in alone moves the grid the moment it is read: the
  * tip brings each block as it is committed, already an even beat. Blocks
@@ -84,6 +94,8 @@ const COLS = 10, ROWS = 5, CELLS = COLS * ROWS;
 const FALLBACK_MS = 30000;
 /** the least time between two reads of the whole grid for its statuses (recheck), so one that fails is not asked every 5 s */
 const RECHECK_MS = 30000;
+/** an arrival's glow at the pace it was drawn for: globals.css, .rb-glow's 1.4 s */
+const GLOW_MS = 1400;
 
 /** at: when the read that brought the blob's record was made; came: when it came in, for a blob that came while the page was open */
 type Cell = { b: Blob; seq: number; at: number; came?: number };
@@ -368,23 +380,29 @@ function Age({ at, stamp, skew }: { at: number; stamp: string; skew: number }) {
   return now ? <span className="ov-when" title={`Settled ${utcWord(stamp)}`}>settled {liveAgo(at, now)}</span> : null;
 }
 
-/** what the grid shows: a snapshot of the feed, and the last move into it */
-type Shown = { cells: Cell[]; total: number | null; move: { id: number; n: number; fresh: Set<string> } | null };
+/**
+ * what the grid shows: a snapshot of the feed, and the last move into it. pace is the ms a block took as the move's
+ * beat went out (lib/tip.ts, blockPace): its slide and its glow are timed against it, the same from its first frame
+ * to its last
+ */
+type Shown = { cells: Cell[]; total: number | null; move: { id: number; n: number; fresh: Set<string>; pace: number } | null };
 const NO_SHOWN: Shown = { cells: [], total: null, move: null };
 
-type PlaceProps = { c: Cell; i: number; fresh: boolean; enter: number; on: boolean; tab: boolean; ghost: boolean; onShow: (h: string) => void; onKey: (e: React.KeyboardEvent, i: number) => void; onFocusAt: (i: number) => void; onOpen: (e: React.MouseEvent, href: string) => void };
+type PlaceProps = { c: Cell; i: number; fresh: boolean; enter: number; glow: number; on: boolean; tab: boolean; ghost: boolean; onShow: (h: string) => void; onKey: (e: React.KeyboardEvent, i: number) => void; onFocusAt: (i: number) => void; onOpen: (e: React.MouseEvent, href: string) => void };
 /**
  * one place on the tape: a real one is the blob's link; a ghost is its copy past a row's end, there
  * only to slide out of view. A place keeps its element from one move to the next and only takes the
  * next blob's attributes; an arrival's glow is the blob's own element, so it is new, and plays once,
- * whenever the blob in the place changes, from when its place comes into view (enter, ms). A plain link, with the
+ * whenever the blob in the place changes, from when its place comes into view (enter, ms), for the
+ * stylesheet's 1.4 s or, where blocks come faster, for glow ms (0: the stylesheet's). A plain link, with the
  * app's router on a plain click: fifty of Next's links re-rendering on every read were the cost of a
  * move.
  */
-const Place = memo(function Place({ c, i, fresh, enter, on, tab, ghost, onShow, onKey, onFocusAt, onOpen }: PlaceProps) {
+const Place = memo(function Place({ c, i, fresh, enter, glow, on, tab, ghost, onShow, onKey, onFocusAt, onOpen }: PlaceProps) {
   const b = c.b;
   const cls = `rb-c${i === 0 ? " rb-newest" : ""}${fresh ? " rb-new" : ""}${on ? " rb-on" : ""}${ghost ? " rb-ghost" : ""}`;
-  const inner = fresh ? <b key={`g${b.promise_hash}`} className="rb-glow" style={enter ? { animationDelay: `${enter}ms` } : undefined} aria-hidden="true" /> : null;
+  const timing = enter || glow ? { animationDelay: enter ? `${enter}ms` : undefined, animationDuration: glow ? `${glow}ms` : undefined } : undefined;
+  const inner = fresh ? <b key={`g${b.promise_hash}`} className="rb-glow" style={timing} aria-hidden="true" /> : null;
   if (ghost) return <span className={cls} aria-hidden="true">{inner}</span>;
   const href = `/blob/?hash=${b.promise_hash}`;
   return (
@@ -444,14 +462,16 @@ export default function RecentBlobs() {
   const beat = useCallback((out: Cell[]) => {
     if (out.length === 0) return;
     waiting.current -= out.length;
-    if (motionRef.current) sliding.current = performance.now() + slide(out.length, COLS).ms;
+    // the chain's pace as the beat goes out: what its slide and its glow keep within (the move carries it)
+    const pace = blockPace();
+    if (motionRef.current) sliding.current = performance.now() + slide(out.length, COLS, paced(MAX_MS, pace)).ms;
     const f = feedRef.current;
     setShown((v) => {
       const byHash = new Map(f.cells.map((c) => [c.b.promise_hash, c]));
       const came = [...out].sort((a, b) => b.seq - a.seq);
       const fresh = new Set(came.map((c) => c.b.promise_hash));
       const cells = [...came, ...v.cells.filter((c) => !fresh.has(c.b.promise_hash))].slice(0, CELLS).map((c) => byHash.get(c.b.promise_hash) ?? c);
-      return { cells, total: f.total == null ? null : f.total - waiting.current, move: { id: (v.move?.id ?? 0) + 1, n: came.length, fresh } };
+      return { cells, total: f.total == null ? null : f.total - waiting.current, move: { id: (v.move?.id ?? 0) + 1, n: came.length, fresh, pace } };
     });
   }, []);
   const schedule = useCallback(() => {
@@ -518,7 +538,7 @@ export default function RecentBlobs() {
       const top = Math.max(0, ...blobs.map((b) => b.settlement_height));
       const heard = moved.filter((c) => c.b.settlement_height === top).map((c) => c.came).filter((t): t is number => t !== undefined);
       for (const b of blobs) quiet.current.delete(b.promise_hash);
-      announce({ id: mv.id, blobs, live, came: heard.length ? Math.max(...heard) : undefined });
+      announce({ id: mv.id, blobs, live, came: heard.length ? Math.max(...heard) : undefined, within: paced(MAX_MS, mv.pace) });
     }
     else if (!toldFirst.current && shown.cells.length) announce({ id: 0, blobs: [shown.cells[0].b], live: false });
     if (shown.cells.length) toldFirst.current = true;
@@ -534,7 +554,7 @@ export default function RecentBlobs() {
     if (!g || !mv || !motion) return;
     const first = g.querySelectorAll<HTMLElement>(".rb-row:first-child .rb-c");
     const pitch = first.length > 1 ? first[1].offsetLeft - first[0].offsetLeft : 27;
-    const s = slide(mv.n, COLS), kf = frames(s, pitch);
+    const s = slide(mv.n, COLS, paced(MAX_MS, mv.pace)), kf = frames(s, pitch);
     g.classList.add("rb-moving");
     const anims = [...g.querySelectorAll<HTMLElement>(".rb-tape")].map((t) => t.animate(kf, { duration: s.ms }));
     const done = window.setTimeout(() => g.classList.remove("rb-moving"), s.ms + 20);
@@ -603,7 +623,10 @@ export default function RecentBlobs() {
 
   const rows = Array.from({ length: ROWS }, (_, r) => r);
   const mv = shown.move;
-  const sl = mv && motion ? slide(mv.n, COLS) : null;
+  const sl = mv && motion ? slide(mv.n, COLS, paced(MAX_MS, mv.pace)) : null;
+  // the glow at the move's pace, where that is less than the stylesheet's (0: the stylesheet's)
+  const glowMs = mv ? paced(GLOW_MS, mv.pace) : GLOW_MS;
+  const glow = glowMs < GLOW_MS ? glowMs : 0;
   return (
     <>
       <div className="rb" data-state={state}>
@@ -624,9 +647,10 @@ export default function RecentBlobs() {
                   const i = r * COLS + k, c = cells[i];
                   const ghost = k >= COLS;
                   if (!c) return ghost ? null : <span key={`p${k}`} className="rb-c rb-empty" aria-hidden="true" />;
+                  const fresh = !!sl && mv!.fresh.has(c.b.promise_hash);
                   return (
                     <Place key={`p${k}`} c={c} i={i} ghost={ghost} onOpen={onOpen}
-                      fresh={!!sl && mv!.fresh.has(c.b.promise_hash)} enter={sl ? enters(i, sl) : 0} on={sel === c.b.promise_hash}
+                      fresh={fresh} enter={sl ? enters(i, sl) : 0} glow={fresh ? glow : 0} on={sel === c.b.promise_hash}
                       tab={!ghost && i === Math.min(focusAt, cells.length - 1)} onShow={onShow} onKey={walk} onFocusAt={setFocusAt} />
                   );
                 })}
