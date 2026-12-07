@@ -473,10 +473,12 @@ func Run(ctx context.Context, in Input, coder *Coder, to StepTimeouts) (m Measur
 		// fails is asked once more in plaintext (plaintextLeg), which waits
 		// up to plaintextProbeTimeout for the server's first frame. The
 		// handshake ends that long before the request does, the lookup and
-		// the connect counted in, so a handshake that stalls never takes the
-		// plaintext connection's time. A request too short to hold both
-		// keeps the request's own end. Neither the earlier rule nor a row
-		// without ClientRules (the endpoint check) is bounded so.
+		// the connect counted in, so a handshake that stalls does not take
+		// the plaintext connection's time. A request too short to hold both
+		// keeps the request's own end, and so does a handshake that starts
+		// after the cut, behind a lookup or a connect that ran past it
+		// (handshake.run). Neither the earlier rule nor a row without
+		// ClientRules (the endpoint check) is bounded so.
 		if in.PlaintextFallback && in.RequestTimeout > plaintextProbeTimeout {
 			if d, ok := ctx.Deadline(); ok {
 				tlsDeadline = d.Add(-plaintextProbeTimeout)

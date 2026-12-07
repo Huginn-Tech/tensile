@@ -984,3 +984,34 @@ func TestPlaintext_AStalledHandshakeLeavesThePlaintextConnectionItsTime(t *testi
 		t.Errorf("earlier rule: the handshake ended after %d ms of the request's 800", m.TLS.DurationMS)
 	}
 }
+
+// The cut applies only while it is ahead. A handshake that starts after it,
+// behind a lookup or a connect that ran past it, is still made on what the
+// request has left: ended at a cut already behind it, it was never tried and
+// the row read as a handshake that failed.
+func TestPlaintext_AHandshakeStartedAfterItsCutIsStillMade(t *testing.T) {
+	consPub, consPriv, _ := ed25519.GenerateKey(rand.Reader)
+	now := time.Now()
+	cert := fibreCert(t, consPriv, "test-chain", now.Add(-time.Hour), now.Add(24*time.Hour))
+	host, _ := startFibre(t, cert, notFoundFibre(nil))
+	conn, err := net.Dial("tcp", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	hs := newHandshake(probeInput(host, consPub), StepTimeouts{}.withDefaults())
+	hs.tlsDeadline = time.Now().Add(-time.Second)
+	tc, err := hs.run(ctx, conn)
+	if err != nil || tc == nil {
+		t.Fatalf("a handshake that started after its cut was not made: %v", err)
+	}
+	if tr, id := hs.results(); !tr.OK || !id.OK {
+		t.Fatalf("tls = %+v, identity = %+v", tr, id)
+	}
+	if _, _, failed := hs.failure(); failed {
+		t.Fatal("the handshake is filed as failed")
+	}
+}
